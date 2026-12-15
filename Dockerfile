@@ -1,19 +1,23 @@
+FROM ghcr.io/astral-sh/uv:latest AS uv_installer
 FROM python:3.13-slim
 
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
-
 WORKDIR /app
+COPY --from=uv_installer /uv /uvx /bin/
 
-COPY requirements.txt .
+COPY requirements.txt ./
 RUN uv venv /opt/venv && \
     uv pip install --no-cache -r requirements.txt --python /opt/venv/bin/python
 
-ENV PATH="/opt/venv/bin:$PATH"
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PATH="/opt/venv/bin:$PATH"
 
-COPY /app /app/app/
-COPY main.py .
+RUN groupadd -r appgroup && useradd -r -g appgroup -d /app -s /sbin/nologin appuser
 
-RUN useradd -m -u 10001 appuser && chown -R appuser:appuser /app
+COPY app/ ./app/
+COPY main.py ./
+
+RUN chown -R appuser:appgroup /app
 USER appuser
 
 EXPOSE 8000
