@@ -1,119 +1,112 @@
 from __future__ import annotations
 
+import datetime as dt
 from datetime import date, datetime
-from typing import Optional, Dict, List
+from typing import Annotated, Any, Generic, TypeVar
 
-from pydantic import BaseModel, constr
+from pydantic import BaseModel, ConfigDict, StringConstraints
+
+Str8 = Annotated[str, StringConstraints(max_length=8)]
+Str16 = Annotated[str, StringConstraints(max_length=16)]
+Str32 = Annotated[str, StringConstraints(max_length=32)]
+Str64 = Annotated[str, StringConstraints(max_length=64)]
+Str128 = Annotated[str, StringConstraints(max_length=128)]
+Str255 = Annotated[str, StringConstraints(max_length=255)]
+
+T = TypeVar("T")
 
 
 class Base(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
     id: int
-
-    class Config:
-        from_attributes = True
 
 
 class WordResponse(Base):
     name: str
     type_id: int
     event_start_id: int
-    event_end_id: Optional[int]
-    origin: Optional[constr(max_length=128)]
-    origin_x: Optional[constr(max_length=64)]
-    match: Optional[constr(max_length=8)]
-    rank: Optional[constr(max_length=8)]
-    year: Optional[int]
-    notes: Optional[Dict[str, str]]
-
-    class Config:
-        json_encoders = {date: lambda v: int(v.strftime("%Y")) if v else None}
+    event_end_id: int | None
+    origin: Str128 | None
+    origin_x: Str64 | None
+    match: Str8 | None
+    rank: Str8 | None
+    year: int | None
+    notes: dict[str, str] | None
 
 
 class DefinitionResponse(Base):
     word_id: int
     position: int
     body: str
-    usage: Optional[constr(max_length=64)]
-    grammar_code: Optional[constr(max_length=8)]
-    slots: Optional[int]
-    case_tags: Optional[constr(max_length=16)]
-    language: Optional[constr(max_length=16)]
-    notes: Optional[constr(max_length=255)]
+    usage: Str64 | None
+    grammar_code: Str8 | None
+    slots: int | None
+    case_tags: Str16 | None
+    language: Str16 | None
+    notes: Str255 | None
 
 
 class AuthorResponse(Base):
-    abbreviation: constr(max_length=64)
-    full_name: Optional[constr(max_length=64)]
-    notes: Optional[constr(max_length=128)]
+    abbreviation: Str64
+    full_name: Str64 | None
+    notes: Str128 | None
 
 
 class TypeResponse(Base):
-    type_: constr(max_length=16)
-    type_x: constr(max_length=16)
-    group: constr(max_length=16)
+    type_: Str16
+    type_x: Str16
+    group: Str16
     parentable: bool
-    description: Optional[constr(max_length=255)]
+    description: Str255 | None
 
 
 class EventResponse(Base):
     event_id: int
-    name: constr(max_length=64)
+    name: Str64
     date: date
     definition: str
-    annotation: constr(max_length=16)
-    suffix: constr(max_length=16)
+    annotation: Str16
+    suffix: Str16
 
 
 class KeyResponse(Base):
-    word: constr(max_length=64)
-    language: constr(max_length=16)
+    word: Str64
+    language: Str16
 
 
 class SettingResponse(Base):
     date: datetime
     db_version: int
     last_word_id: int
-    db_release: constr(max_length=16)
+    db_release: Str16
 
 
 class SyllableResponse(Base):
-    name: constr(max_length=8)
-    type_: constr(max_length=32)
+    name: Str8
+    type_: Str32
     allowed: bool
 
 
 class AuthorDetailedResponse(AuthorResponse):
-    contribution: Optional[List[WordResponse]]
+    contribution: list[WordResponse] | None
 
 
 class DefinitionDetailedResponse(DefinitionResponse):
     source_word: WordResponse
-    keys: Optional[List[KeyResponse]]
+    keys: list[KeyResponse] | None
 
 
 class EventDetailedResponse(EventResponse):
-    deprecated_words: Optional[List[WordResponse]]
-    appeared_words: Optional[List[WordResponse]]
+    deprecated_words: list[WordResponse] | None
+    appeared_words: list[WordResponse] | None
 
 
 class KeyDetailedResponse(KeyResponse):
-    definitions: Optional[List[DefinitionResponse]]
+    definitions: list[DefinitionResponse] | None
 
 
 class TypeDetailedResponse(TypeResponse):
-    words: Optional[List[WordResponse]]
-
-
-class WordDetailedResponse(WordResponse):
-    authors: List[AuthorResponse]
-    type: TypeResponse
-    event_start: EventResponse
-    event_end: Optional[EventResponse] = None
-    definitions: List[DefinitionResponse]
-    derivatives: Optional[List[WordResponse]]
-    affixes: Optional[List[WordResponse]]
-    complexes: Optional[List[WordResponse]]
-    parents: Optional[List[WordResponse]]
+    words: list[WordResponse] | None
 
 
 class SettingDetailedResponse(SettingResponse):
@@ -124,10 +117,179 @@ class SyllableDetailedResponse(SyllableResponse):
     pass
 
 
+class WordDetailedResponse(WordResponse):
+    authors: list[AuthorResponse]
+    type: TypeResponse
+    event_start: EventResponse
+    event_end: EventResponse | None = None
+    definitions: list[DefinitionResponse]
+    derivatives: list[WordResponse] | None
+    affixes: list[WordResponse] | None = None
+    complexes: list[WordResponse] | None
+    parents: list[WordResponse] | None
+
+
+class WordV2DetailedResponse(WordResponse):
+    authors: list[AuthorResponse]
+    type: TypeResponse
+    event_start: EventResponse
+    event_end: EventResponse | None = None
+    definitions: list[DefinitionResponse]
+    derivatives: list[WordResponse]
+    djifoa: list[WordResponse]
+    complexes: list[WordResponse]
+    parents: list[WordResponse]
+
+
 class ResponseModel(BaseModel):
     result: bool
-    skipped_arguments: Optional[List[str]]
+    skipped_arguments: list[str] | None
     case_sensitive: bool
     detailed: bool
     count: int
-    data: list
+    data: list[Any]
+
+
+class PaginatedResponse(BaseModel, Generic[T]):
+    result: bool = True
+    total: int
+    count: int
+    limit: int
+    offset: int
+    data: list[T]
+
+
+class WordCreate(BaseModel):
+    id_old: int
+    name: Str64
+    type_id: int
+    event_start_id: int
+    event_end_id: int | None = None
+    tid_old: int | None = None
+    origin: Str128 | None = None
+    origin_x: Str64 | None = None
+    match: Str8 | None = None
+    rank: Str8 | None = None
+    year: int | None = None
+    notes: dict[str, str] | None = None
+
+
+class WordUpdate(BaseModel):
+    name: Str64 | None = None
+    type_id: int | None = None
+    event_start_id: int | None = None
+    event_end_id: int | None = None
+    origin: Str128 | None = None
+    origin_x: Str64 | None = None
+    match: Str8 | None = None
+    rank: Str8 | None = None
+    year: int | None = None
+    notes: dict[str, str] | None = None
+
+
+class DefinitionCreate(BaseModel):
+    position: int = 0
+    body: str
+    usage: Str64 | None = None
+    grammar_code: Str8 | None = None
+    slots: int | None = None
+    case_tags: Str16 | None = None
+    language: Str16 | None = "en"
+    notes: Str255 | None = None
+    keys: list[Str64] | None = None
+
+
+class DefinitionUpdate(BaseModel):
+    position: int | None = None
+    body: str | None = None
+    usage: Str64 | None = None
+    grammar_code: Str8 | None = None
+    slots: int | None = None
+    case_tags: Str16 | None = None
+    language: Str16 | None = None
+    notes: Str255 | None = None
+    keys: list[Str64] | None = None
+
+
+class AuthorCreate(BaseModel):
+    abbreviation: Str64
+    full_name: Str64 | None = None
+    notes: Str128 | None = None
+
+
+class AuthorUpdate(BaseModel):
+    abbreviation: Str64 | None = None
+    full_name: Str64 | None = None
+    notes: Str128 | None = None
+
+
+class EventCreate(BaseModel):
+    event_id: int
+    name: Str64
+    date: date
+    definition: str
+    annotation: Str16
+    suffix: Str16
+
+
+class EventUpdate(BaseModel):
+    event_id: int | None = None
+    name: Str64 | None = None
+    date: dt.date | None = None
+    definition: str | None = None
+    annotation: Str16 | None = None
+    suffix: Str16 | None = None
+
+
+class TypeCreate(BaseModel):
+    type_: Str16
+    type_x: Str16
+    group: Str16
+    parentable: bool
+    description: Str255 | None = None
+
+
+class TypeUpdate(BaseModel):
+    type_: Str16 | None = None
+    type_x: Str16 | None = None
+    group: Str16 | None = None
+    parentable: bool | None = None
+    description: Str255 | None = None
+
+
+class SyllableCreate(BaseModel):
+    name: Str8
+    type_: Str32
+    allowed: bool
+
+
+class SyllableUpdate(BaseModel):
+    name: Str8 | None = None
+    type_: Str32 | None = None
+    allowed: bool | None = None
+
+
+class KeyCreate(BaseModel):
+    word: Str64
+    language: Str16
+
+
+class KeyUpdate(BaseModel):
+    word: Str64 | None = None
+    language: Str16 | None = None
+
+
+class SearchHit(BaseModel):
+    word_id: int
+    word_name: str
+    type_name: str | None
+    grammar: str | None
+    language: str | None
+    snippet: str
+    match_count: int
+
+
+class EventWordsResponse(BaseModel):
+    event_id: int
+    appeared: list[WordResponse]
+    deprecated: list[WordResponse]

@@ -13,22 +13,22 @@ from loglan_core import (
 
 from app.create_router import create_router
 from app.models import (
-    AuthorResponse,
-    DefinitionResponse,
-    EventResponse,
-    KeyResponse,
-    SettingResponse,
-    SyllableResponse,
-    TypeResponse,
-    WordResponse,
     AuthorDetailedResponse,
+    AuthorResponse,
     DefinitionDetailedResponse,
+    DefinitionResponse,
     EventDetailedResponse,
+    EventResponse,
     KeyDetailedResponse,
+    KeyResponse,
     SettingDetailedResponse,
+    SettingResponse,
     SyllableDetailedResponse,
+    SyllableResponse,
     TypeDetailedResponse,
+    TypeResponse,
     WordDetailedResponse,
+    WordResponse,
 )
 from app.validators import (
     author_validator,

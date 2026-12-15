@@ -1,20 +1,20 @@
 from __future__ import annotations
 
-from loglan_core import Word, Definition, Author, Type, Event, Key
+from loglan_core import Author, Definition, Event, Key, Type, Word
 
 from app.models import (
-    WordResponse,
-    DefinitionResponse,
-    AuthorResponse,
-    TypeResponse,
-    EventResponse,
-    KeyResponse,
-    DefinitionDetailedResponse,
-    WordDetailedResponse,
-    EventDetailedResponse,
     AuthorDetailedResponse,
+    AuthorResponse,
+    DefinitionDetailedResponse,
+    DefinitionResponse,
+    EventDetailedResponse,
+    EventResponse,
     KeyDetailedResponse,
+    KeyResponse,
     TypeDetailedResponse,
+    TypeResponse,
+    WordDetailedResponse,
+    WordResponse,
 )
 
 
