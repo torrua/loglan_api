@@ -1,13 +1,14 @@
-FROM python:3.12-slim
+FROM python:3.13-slim
+
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
 
 WORKDIR /app
 
-RUN python -m venv /venv
-ENV PATH="/venv/bin:$PATH"
-
 COPY requirements.txt .
-RUN pip install --no-cache-dir --upgrade pip && \
-    pip install --no-cache-dir -r requirements.txt
+RUN uv venv /opt/venv && \
+    uv pip install --no-cache -r requirements.txt --python /opt/venv/bin/python
+
+ENV PATH="/opt/venv/bin:$PATH"
 
 COPY /app /app/app/
 COPY main.py .
