@@ -22,7 +22,7 @@ class WordResponse(Base):
     origin_x: Optional[constr(max_length=64)]
     match: Optional[constr(max_length=8)]
     rank: Optional[constr(max_length=8)]
-    year: Optional[date]
+    year: Optional[int]
     notes: Optional[Dict[str, str]]
 
     class Config:

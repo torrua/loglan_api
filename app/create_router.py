@@ -2,8 +2,7 @@ from typing import TypeVar, Callable, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from loglan_core import Base as BaseORMModel
-from loglan_core.addons.base_selector import BaseSelector
-from sqlalchemy import Row
+from sqlalchemy import Row, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.inspection import inspect
 from starlette.requests import Request
@@ -40,15 +39,23 @@ def create_router(
         case_sensitive = params.pop("case_sensitive", "false").lower() == "true"
         orm_fields, skipped_fields = separate_params(params)
 
-        query = BaseSelector(model=orm_model, case_sensitive=case_sensitive)
+        stmt = select(orm_model)
 
         if detailed:
-            query = query.with_relationships()
+            rel_options = orm_model.eager_options()
+            if rel_options:
+                stmt = stmt.options(*rel_options)
 
         if orm_fields:
-            query = query.where_like(**orm_fields)
+            stmt = stmt.where(
+                orm_model.like(
+                    case_sensitive=case_sensitive,
+                    **orm_fields,
+                )
+            )
 
-        items = await query.all_async(session=db, unique=detailed)
+        result = await db.scalars(stmt)
+        items = (result.unique() if detailed else result).all()
 
         if items is None:
             raise HTTPException(

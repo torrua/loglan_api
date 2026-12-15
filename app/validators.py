@@ -23,7 +23,7 @@ def word_validator(
     item: Word,
 ) -> None:
     response.derivatives = [WordResponse.model_validate(i) for i in item.derivatives]
-    response.affixes = [WordResponse.model_validate(i) for i in item.affixes]
+    response.affixes = [WordResponse.model_validate(i) for i in item.djifoa]
     response.complexes = [WordResponse.model_validate(i) for i in item.complexes]
     response.definitions = [
         DefinitionResponse.model_validate(i) for i in item.definitions
