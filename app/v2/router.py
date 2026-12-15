@@ -35,6 +35,7 @@ from app.models import (
     TypeResponse,
     TypeUpdate,
     WordCreate,
+    WordListItemResponse,
     WordResponse,
     WordUpdate,
     WordV2DetailedResponse,
@@ -118,6 +119,44 @@ async def list_words(
         offset=offset,
         data=[dto.model_validate(w) for w in items],
     )
+
+
+@v2_router.get("/words/summary", response_model=list[WordListItemResponse])
+async def list_words_summary(
+    event_id: int | None = None,
+    q: str | None = None,
+    type_: str | None = Query(default=None, alias="type"),
+    group: str | None = None,
+    db: AsyncSession = Depends(get_db),  # noqa: B008
+) -> list[WordListItemResponse]:
+    stmt = (
+        select(
+            Word.id,
+            Word.name,
+            Type.type_.label("type_name"),
+            func.count(Definition.id).label("def_count"),
+        )
+        .outerjoin(Type, Word.type_id == Type.id)
+        .outerjoin(Definition, Definition.word_id == Word.id)
+        .group_by(Word.id, Word.name, Type.type_)
+        .order_by(Word.name)
+    )
+    if event_id is not None:
+        stmt = stmt.where(Word.by_event(event_id))
+    if q:
+        stmt = stmt.where(Word.by_name(q, case_sensitive=False))
+    if type_ or group:
+        stmt = stmt.where(Word.by_type(type_=type_, group=group))
+    rows = (await db.execute(stmt)).all()
+    return [
+        WordListItemResponse(
+            id=r.id,
+            name=r.name,
+            type_name=r.type_name,
+            def_count=int(r.def_count or 0),
+        )
+        for r in rows
+    ]
 
 
 @v2_router.get("/words/{word_id}", response_model=WordV2DetailedResponse)

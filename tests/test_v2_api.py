@@ -128,6 +128,17 @@ async def test_health_returns_503_when_db_unconfigured() -> None:
 
 
 @pytest.mark.asyncio
+async def test_v2_words_summary(client: AsyncClient) -> None:
+    res = await client.get("/api/v2/words/summary", params={"event_id": 1})
+    assert res.status_code == 200
+    items = res.json()
+    assert len(items) == 2
+    by_name = {w["name"]: w for w in items}
+    assert by_name["kakto"]["type_name"] == "C-Prim"
+    assert by_name["kakto"]["def_count"] == 2
+
+
+@pytest.mark.asyncio
 async def test_v1_router_pagination_bounds(client: AsyncClient) -> None:
     res = await client.get("/api/v1/words/", params={"limit": 1, "offset": 0})
     assert res.status_code == 200

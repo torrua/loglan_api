@@ -21,6 +21,13 @@ class Base(BaseModel):
     id: int
 
 
+class WordListItemResponse(BaseModel):
+    id: int
+    name: str
+    type_name: str | None = None
+    def_count: int = 0
+
+
 class WordResponse(Base):
     name: str
     type_id: int
