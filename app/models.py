@@ -50,13 +50,14 @@ class DefinitionResponse(Base):
     slots: int | None
     case_tags: Str16 | None
     language: Str16 | None
-    notes: Str255 | None
+    notes: Str255 | None = None
 
 
 class AuthorResponse(Base):
     abbreviation: Str64
     full_name: Str64 | None
     notes: Str128 | None
+    word_count: int = 0
 
 
 class TypeResponse(Base):
@@ -65,6 +66,7 @@ class TypeResponse(Base):
     group: Str16
     parentable: bool
     description: Str255 | None
+    word_count: int = 0
 
 
 class EventResponse(Base):
@@ -132,8 +134,10 @@ class WordDetailedResponse(WordResponse):
     definitions: list[DefinitionResponse]
     derivatives: list[WordResponse] | None
     affixes: list[WordResponse] | None = None
+    djifoa: list[WordResponse] | None = None
     complexes: list[WordResponse] | None
     parents: list[WordResponse] | None
+    spellings: list[str] = []
 
 
 class WordV2DetailedResponse(WordResponse):
@@ -153,8 +157,35 @@ class ResponseModel(BaseModel):
     skipped_arguments: list[str] | None
     case_sensitive: bool
     detailed: bool
+    total: int | None = None
     count: int
+    limit: int | None = None
+    offset: int | None = None
     data: list[Any]
+
+
+class StatsSettingsResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    db_version: int
+    db_release: str
+    last_word_id: int
+    date: datetime | date
+
+
+class StatsResponse(BaseModel):
+    word_count: int
+    definition_count: int
+    event_count: int
+    type_count: int
+    author_count: int
+    affix_count: int
+    spelling_count: int
+    settings: StatsSettingsResponse | None = None
+
+
+class HealthResponse(BaseModel):
+    status: str
+    database: str
 
 
 class PaginatedResponse(BaseModel, Generic[T]):

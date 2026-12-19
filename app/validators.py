@@ -23,16 +23,21 @@ def word_validator(
     item: Word,
 ) -> None:
     response.derivatives = [WordResponse.model_validate(i) for i in item.derivatives]
-    response.affixes = [WordResponse.model_validate(i) for i in item.djifoa]
+    djifoa_list = [WordResponse.model_validate(i) for i in item.djifoa]
+    response.affixes = djifoa_list
+    response.djifoa = djifoa_list
     response.complexes = [WordResponse.model_validate(i) for i in item.complexes]
+    response.parents = [WordResponse.model_validate(i) for i in item.parents]
     response.definitions = [
-        DefinitionResponse.model_validate(i) for i in item.definitions
+        DefinitionResponse.model_validate(i)
+        for i in sorted(item.definitions, key=lambda d: d.position)
     ]
     response.authors = [AuthorResponse.model_validate(i) for i in item.authors]
     response.type = TypeResponse.model_validate(item.type)
     response.event_start = EventResponse.model_validate(item.event_start)
     if item.event_end_id:
         response.event_end = EventResponse.model_validate(item.event_end)
+    response.spellings = []
 
 
 def definition_validator(
