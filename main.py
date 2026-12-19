@@ -3,7 +3,6 @@ import os
 import uvicorn
 from app import engine as app_engine
 from app.engine import get_db
-from app.routers import routers
 from app.v2.router import v2_router
 from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -25,7 +24,9 @@ app.add_middleware(
 
 
 @app.exception_handler(IntegrityError)
-async def integrity_error_handler(_request: Request, _exc: IntegrityError) -> JSONResponse:
+async def integrity_error_handler(
+    _request: Request, _exc: IntegrityError
+) -> JSONResponse:
     return JSONResponse(
         status_code=status.HTTP_409_CONFLICT,
         content={"detail": "Database integrity conflict"},
@@ -62,8 +63,6 @@ async def health_check() -> JSONResponse:
     )
 
 
-for router in routers:
-    app.include_router(router)
 app.include_router(v2_router)
 
 

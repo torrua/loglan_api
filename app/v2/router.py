@@ -6,8 +6,18 @@ import re
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from loglan_core import Author, Definition, Event, Key, Setting, Syllable, Type, Word
-from sqlalchemy import ScalarResult, func, select
+from loglan_core import (
+    Author,
+    Definition,
+    Event,
+    Key,
+    Setting,
+    Syllable,
+    Type,
+    Word,
+    t_connect_authors,
+)
+from sqlalchemy import ScalarResult, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.engine import API_PATH, get_db
@@ -22,12 +32,15 @@ from app.models import (
     EventResponse,
     EventUpdate,
     EventWordsResponse,
+    HealthResponse,
     KeyCreate,
     KeyResponse,
     KeyUpdate,
     PaginatedResponse,
     SearchHit,
     SettingResponse,
+    StatsResponse,
+    StatsSettingsResponse,
     SyllableCreate,
     SyllableResponse,
     SyllableUpdate,
@@ -72,7 +85,9 @@ async def _paginate(
     return total, items
 
 
-@v2_router.get("/words", response_model=PaginatedResponse[WordV2DetailedResponse | WordResponse])
+@v2_router.get(
+    "/words", response_model=PaginatedResponse[WordV2DetailedResponse | WordResponse]
+)
 async def list_words(
     name: str | None = None,
     type_: str | None = Query(default=None, alias="type"),
@@ -97,7 +112,9 @@ async def list_words(
     if type_ or type_x or group:
         conditions.append(Word.by_type(type_=type_, type_x=type_x, group=group))
     if key:
-        conditions.append(Word.by_key(key, language=language, case_sensitive=case_sensitive))
+        conditions.append(
+            Word.by_key(key, language=language, case_sensitive=case_sensitive)
+        )
     if event_id is not None:
         conditions.append(Word.by_event(event_id))
     if author:
@@ -110,14 +127,20 @@ async def list_words(
         conditions.append(Word.search(q, case_sensitive=case_sensitive))
 
     options = Word.eager_options() if detailed else None
-    total, items = await _paginate(db, Word, conditions, limit, offset, options=options, order_by=Word.id)
+    total, items = await _paginate(
+        db, Word, conditions, limit, offset, options=options, order_by=Word.id
+    )
     dto: Any = WordV2DetailedResponse if detailed else WordResponse
+    data = [dto.model_validate(w) for w in items]
+    if detailed:
+        for item in data:
+            item.definitions.sort(key=lambda d: d.position)
     return PaginatedResponse(
         total=total,
         count=len(items),
         limit=limit,
         offset=offset,
-        data=[dto.model_validate(w) for w in items],
+        data=data,
     )
 
 
@@ -168,10 +191,14 @@ async def get_word(
     word = await db.scalar(stmt)
     if word is None:
         raise HTTPException(status_code=404, detail="Word not found")
-    return WordV2DetailedResponse.model_validate(word)
+    result = WordV2DetailedResponse.model_validate(word)
+    result.definitions.sort(key=lambda d: d.position)
+    return result
 
 
-@v2_router.get("/words/{word_id}/derivatives", response_model=PaginatedResponse[WordResponse])
+@v2_router.get(
+    "/words/{word_id}/derivatives", response_model=PaginatedResponse[WordResponse]
+)
 async def get_word_derivatives(
     word_id: int,
     limit: int = Query(default=50, ge=1, le=500),
@@ -203,7 +230,9 @@ async def list_definitions(
 ) -> PaginatedResponse[DefinitionResponse]:
     conditions: list[Any] = []
     if key:
-        conditions.append(Definition.by_key(key, language=language, case_sensitive=case_sensitive))
+        conditions.append(
+            Definition.by_key(key, language=language, case_sensitive=case_sensitive)
+        )
     if language:
         conditions.append(Definition.by_language(language))
     if event_id is not None:
@@ -211,7 +240,9 @@ async def list_definitions(
     if q:
         conditions.append(Definition.search(q, case_sensitive=case_sensitive))
 
-    total, items = await _paginate(db, Definition, conditions, limit, offset, order_by=Definition.id)
+    total, items = await _paginate(
+        db, Definition, conditions, limit, offset, order_by=Definition.id
+    )
     return PaginatedResponse(
         total=total,
         count=len(items),
@@ -239,7 +270,9 @@ async def list_keys(
     if event_id is not None:
         conditions.append(Key.by_event(event_id))
 
-    total, items = await _paginate(db, Key, conditions, limit, offset, order_by=Key.word)
+    total, items = await _paginate(
+        db, Key, conditions, limit, offset, order_by=Key.word
+    )
     return PaginatedResponse(
         total=total,
         count=len(items),
@@ -259,13 +292,33 @@ async def list_types(
     db: AsyncSession = Depends(get_db),  # noqa: B008
 ) -> PaginatedResponse[TypeResponse]:
     conditions = [Type.by_type(type_=type_, type_x=type_x, group=group)]
-    total, items = await _paginate(db, Type, conditions, limit, offset, order_by=Type.id)
+    total, items = await _paginate(
+        db, Type, conditions, limit, offset, order_by=Type.id
+    )
+    counts: dict[int, int] = {}
+    if items:
+        ids = [t.id for t in items]
+        rows = (
+            await db.execute(
+                select(
+                    Word.type_id, func.count(Word.id)
+                )  # pylint: disable=not-callable
+                .where(Word.type_id.in_(ids))
+                .group_by(Word.type_id)
+            )
+        ).all()
+        counts = {row[0]: int(row[1]) for row in rows}
+    data = []
+    for t in items:
+        item = TypeResponse.model_validate(t)
+        item.word_count = counts.get(t.id, 0)
+        data.append(item)
     return PaginatedResponse(
         total=total,
         count=len(items),
         limit=limit,
         offset=offset,
-        data=[TypeResponse.model_validate(t) for t in items],
+        data=data,
     )
 
 
@@ -275,7 +328,9 @@ async def list_events(
     offset: int = Query(default=0, ge=0),
     db: AsyncSession = Depends(get_db),  # noqa: B008
 ) -> PaginatedResponse[EventResponse]:
-    total, items = await _paginate(db, Event, [], limit, offset, order_by=Event.event_id)
+    total, items = await _paginate(
+        db, Event, [], limit, offset, order_by=Event.event_id
+    )
     return PaginatedResponse(
         total=total,
         count=len(items),
@@ -311,10 +366,18 @@ async def get_event_words(
     target_ev = ev.event_id if ev else event_id
 
     appeared: list[Word] = list(
-        (await db.scalars(select(Word).where(Word.appeared_at(target_ev)).order_by(Word.name))).all()
+        (
+            await db.scalars(
+                select(Word).where(Word.appeared_at(target_ev)).order_by(Word.name)
+            )
+        ).all()
     )
     deprecated: list[Word] = list(
-        (await db.scalars(select(Word).where(Word.deprecated_at(target_ev)).order_by(Word.name))).all()
+        (
+            await db.scalars(
+                select(Word).where(Word.deprecated_at(target_ev)).order_by(Word.name)
+            )
+        ).all()
     )
     return EventWordsResponse(
         event_id=target_ev,
@@ -414,13 +477,34 @@ async def list_authors(
     db: AsyncSession = Depends(get_db),  # noqa: B008
 ) -> PaginatedResponse[AuthorResponse]:
     conditions = [Author.by_abbreviation(abbreviation)] if abbreviation else []
-    total, items = await _paginate(db, Author, conditions, limit, offset, order_by=Author.abbreviation)
+    total, items = await _paginate(
+        db, Author, conditions, limit, offset, order_by=Author.abbreviation
+    )
+    counts: dict[int, int] = {}
+    if items:
+        ids = [a.id for a in items]
+        rows = (
+            await db.execute(
+                select(
+                    t_connect_authors.c.AID,
+                    func.count(t_connect_authors.c.WID),  # pylint: disable=not-callable
+                )
+                .where(t_connect_authors.c.AID.in_(ids))
+                .group_by(t_connect_authors.c.AID)
+            )
+        ).all()
+        counts = {row[0]: int(row[1]) for row in rows}
+    data = []
+    for a in items:
+        item = AuthorResponse.model_validate(a)
+        item.word_count = counts.get(a.id, 0)
+        data.append(item)
     return PaginatedResponse(
         total=total,
         count=len(items),
         limit=limit,
         offset=offset,
-        data=[AuthorResponse.model_validate(a) for a in items],
+        data=data,
     )
 
 
@@ -437,7 +521,9 @@ async def list_syllables(
         conditions.append(Syllable.allowed_only())
     if type_:
         conditions.append(Syllable.by_type(type_))
-    total, items = await _paginate(db, Syllable, conditions, limit, offset, order_by=Syllable.name)
+    total, items = await _paginate(
+        db, Syllable, conditions, limit, offset, order_by=Syllable.name
+    )
     return PaginatedResponse(
         total=total,
         count=len(items),
@@ -574,7 +660,9 @@ async def create_definition(
     if word is None:
         raise HTTPException(status_code=404, detail="Word not found")
     data = payload.model_dump(exclude={"keys"})
-    keys = await _resolve_keys(db, str(data.get("body", "")), data.get("language"), payload.keys)
+    keys = await _resolve_keys(
+        db, str(data.get("body", "")), data.get("language"), payload.keys
+    )
     definition = Definition(word_id=word_id, keys=keys, **data)
     db.add(definition)
     await db.commit()
@@ -680,7 +768,9 @@ async def update_author(
     payload: AuthorUpdate,
     db: AsyncSession = Depends(get_db),  # noqa: B008
 ) -> AuthorResponse:
-    res: AuthorResponse = await _patch_entity(db, Author, author_id, payload, AuthorResponse, "Author")
+    res: AuthorResponse = await _patch_entity(
+        db, Author, author_id, payload, AuthorResponse, "Author"
+    )
     return res
 
 
@@ -857,7 +947,9 @@ async def update_type(
     payload: TypeUpdate,
     db: AsyncSession = Depends(get_db),  # noqa: B008
 ) -> TypeResponse:
-    res: TypeResponse = await _patch_entity(db, Type, type_id, payload, TypeResponse, "Type")
+    res: TypeResponse = await _patch_entity(
+        db, Type, type_id, payload, TypeResponse, "Type"
+    )
     return res
 
 
@@ -883,7 +975,9 @@ async def create_syllable(
     payload: SyllableCreate,
     db: AsyncSession = Depends(get_db),  # noqa: B008
 ) -> SyllableResponse:
-    res: SyllableResponse = await _create_entity(db, Syllable, payload, SyllableResponse)
+    res: SyllableResponse = await _create_entity(
+        db, Syllable, payload, SyllableResponse
+    )
     return res
 
 
@@ -953,3 +1047,50 @@ async def delete_key(
     db: AsyncSession = Depends(get_db),  # noqa: B008
 ) -> Response:
     return await _delete_entity(db, Key, key_id, "Key")
+
+
+@v2_router.get("/stats", response_model=StatsResponse, summary="Get database stats")
+async def get_stats(  # pylint: disable=not-callable
+    db: AsyncSession = Depends(get_db),  # noqa: B008
+) -> StatsResponse:
+    word_count = (await db.scalar(select(func.count(Word.id)))) or 0
+    definition_count = (await db.scalar(select(func.count(Definition.id)))) or 0
+    event_count = (await db.scalar(select(func.count(Event.id)))) or 0
+    type_count = (await db.scalar(select(func.count(Type.id)))) or 0
+    author_count = (await db.scalar(select(func.count(Author.id)))) or 0
+    affix_count = (
+        await db.scalar(
+            select(func.count(Word.id))
+            .join(Type, Word.type_id == Type.id)
+            .where(Type.type_x == "Affix")
+        )
+    ) or 0
+    latest_setting = (
+        await db.scalars(select(Setting).order_by(Setting.id.desc()).limit(1))
+    ).first()
+    settings_data = (
+        StatsSettingsResponse.model_validate(latest_setting)
+        if latest_setting is not None
+        else None
+    )
+    return StatsResponse(
+        word_count=word_count,
+        definition_count=definition_count,
+        event_count=event_count,
+        type_count=type_count,
+        author_count=author_count,
+        affix_count=affix_count,
+        spelling_count=0,
+        settings=settings_data,
+    )
+
+
+@v2_router.get("/health", response_model=HealthResponse, summary="Health check")
+async def health_check(
+    db: AsyncSession = Depends(get_db),  # noqa: B008
+) -> HealthResponse:
+    try:
+        await db.execute(text("SELECT 1"))
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Database unavailable") from exc
+    return HealthResponse(status="ok", database="ok")

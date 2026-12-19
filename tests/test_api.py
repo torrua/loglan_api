@@ -79,7 +79,7 @@ class TestApiV2Parity(unittest.TestCase):
         mock_db.execute = AsyncMock(return_value=exec_result)
         app.dependency_overrides[get_db] = lambda: mock_db
 
-        resp = self.client.get("/api/v2/types/?limit=10&offset=0")
+        resp = self.client.get("/api/v2/types?limit=10&offset=0")
         self.assertEqual(resp.status_code, 200)
         body = resp.json()
         self.assertEqual(body["total"], 1)
@@ -152,16 +152,12 @@ class TestApiV2Parity(unittest.TestCase):
             complexes=[],
             parents=[],
         )
-        unique_result = MagicMock()
-        unique_result.first.return_value = word_obj
-        scalars_result = MagicMock()
-        scalars_result.unique.return_value = unique_result
-        mock_db.scalars = AsyncMock(return_value=scalars_result)
+        mock_db.scalar = AsyncMock(return_value=word_obj)
         app.dependency_overrides[get_db] = lambda: mock_db
 
         resp = self.client.get("/api/v2/words/10")
         self.assertEqual(resp.status_code, 200)
-        word_data = resp.json()["data"][0]
+        word_data = resp.json()
         self.assertEqual(word_data["spellings"], [])
         self.assertEqual(word_data["djifoa"], [])
         self.assertEqual(word_data["parents"], [])

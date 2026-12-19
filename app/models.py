@@ -150,6 +150,7 @@ class WordV2DetailedResponse(WordResponse):
     djifoa: list[WordResponse]
     complexes: list[WordResponse]
     parents: list[WordResponse]
+    spellings: list[str] = []
 
 
 class ResponseModel(BaseModel):
