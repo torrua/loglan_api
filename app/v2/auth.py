@@ -15,7 +15,9 @@ from fastapi import Header, HTTPException, Security, status
 from fastapi.security import APIKeyHeader, HTTPAuthorizationCredentials, HTTPBearer
 
 bearer_scheme = HTTPBearer(auto_error=False)
-api_key_scheme = APIKeyHeader(name="X-API-Key", scheme_name="APIKeyHeader", auto_error=False)
+api_key_scheme = APIKeyHeader(
+    name="X-API-Key", scheme_name="APIKeyHeader", auto_error=False
+)
 telegram_init_data_scheme = APIKeyHeader(
     name="X-Telegram-Init-Data", scheme_name="TelegramInitData", auto_error=False
 )
@@ -39,7 +41,9 @@ def _verify_telegram_init_data(
         return None
     data_check_string = "\n".join(f"{k}={v}" for k, v in sorted(parsed.items()))
     secret_key = hmac.new(b"WebAppData", bot_token.encode(), hashlib.sha256).digest()
-    calculated_hash = hmac.new(secret_key, data_check_string.encode(), hashlib.sha256).hexdigest()
+    calculated_hash = hmac.new(
+        secret_key, data_check_string.encode(), hashlib.sha256
+    ).hexdigest()
     if not hmac.compare_digest(calculated_hash, received_hash):
         return None
     auth_date_raw = parsed.get("auth_date")
@@ -79,9 +83,13 @@ def require_role(min_role: Role = "admin") -> Callable[..., Coroutine[Any, Any, 
     """FastAPI dependency enforcing at least `min_role` ('editor' or 'admin')."""
 
     async def _dependency(
-        bearer: Annotated[HTTPAuthorizationCredentials | None, Security(bearer_scheme)] = None,
+        bearer: Annotated[
+            HTTPAuthorizationCredentials | None, Security(bearer_scheme)
+        ] = None,
         x_api_key: Annotated[str | None, Security(api_key_scheme)] = None,
-        x_telegram_init_data: Annotated[str | None, Security(telegram_init_data_scheme)] = None,
+        x_telegram_init_data: Annotated[
+            str | None, Security(telegram_init_data_scheme)
+        ] = None,
         authorization: Annotated[str | None, Header(include_in_schema=False)] = None,
     ) -> Role:
         tma_raw: str | None = x_telegram_init_data
@@ -90,8 +98,12 @@ def require_role(min_role: Role = "admin") -> Callable[..., Coroutine[Any, Any, 
 
         if tma_raw:
             bot_token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
-            admin_ids = {int(x) for x in _parse_csv_set("TELEGRAM_ADMIN_IDS") if x.isdigit()}
-            editor_ids = {int(x) for x in _parse_csv_set("TELEGRAM_EDITOR_IDS") if x.isdigit()}
+            admin_ids = {
+                int(x) for x in _parse_csv_set("TELEGRAM_ADMIN_IDS") if x.isdigit()
+            }
+            editor_ids = {
+                int(x) for x in _parse_csv_set("TELEGRAM_EDITOR_IDS") if x.isdigit()
+            }
             if not bot_token or (not admin_ids and not editor_ids):
                 raise HTTPException(
                     status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -99,7 +111,9 @@ def require_role(min_role: Role = "admin") -> Callable[..., Coroutine[Any, Any, 
                 )
             ttl_raw = os.getenv("TELEGRAM_INIT_DATA_TTL_SECONDS", "3600").strip()
             max_age = int(ttl_raw) if ttl_raw.isdigit() else 3600
-            uid = _verify_telegram_init_data(tma_raw, bot_token, max_age_seconds=max_age)
+            uid = _verify_telegram_init_data(
+                tma_raw, bot_token, max_age_seconds=max_age
+            )
             role: Role | None = None
             if uid is not None:
                 if uid in admin_ids:

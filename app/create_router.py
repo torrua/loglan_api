@@ -53,7 +53,9 @@ def create_router(  # pylint: disable=too-many-statements
         orm_fields, skipped_fields = separate_params(params)
 
         stmt = select(orm_model)
-        count_stmt = select(func.count()).select_from(orm_model)  # pylint: disable=not-callable
+        count_stmt = select(func.count()).select_from(
+            orm_model
+        )  # pylint: disable=not-callable
 
         if detailed:
             rel_options = orm_model.eager_options()
@@ -144,7 +146,9 @@ def create_router(  # pylint: disable=too-many-statements
         if orm_model is Type:
             rows = (
                 await db.execute(
-                    select(Word.type_id, func.count(Word.id))  # pylint: disable=not-callable
+                    select(
+                        Word.type_id, func.count(Word.id)
+                    )  # pylint: disable=not-callable
                     .where(Word.type_id.in_(ids))
                     .group_by(Word.type_id)
                 )
@@ -155,7 +159,9 @@ def create_router(  # pylint: disable=too-many-statements
                 await db.execute(
                     select(
                         t_connect_authors.c.AID,
-                        func.count(t_connect_authors.c.WID),  # pylint: disable=not-callable
+                        func.count(
+                            t_connect_authors.c.WID
+                        ),  # pylint: disable=not-callable
                     )
                     .where(t_connect_authors.c.AID.in_(ids))
                     .group_by(t_connect_authors.c.AID)
