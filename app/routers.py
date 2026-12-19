@@ -81,7 +81,7 @@ async def get_stats(  # pylint: disable=not-callable
         await db.scalar(
             select(func.count(Word.id))
             .join(Type, Word.type_id == Type.id)
-            .where(Type.group == "Affix")
+            .where(Type.type_x == "Affix")
         )
     ) or 0
     latest_setting = (
