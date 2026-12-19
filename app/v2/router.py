@@ -102,6 +102,8 @@ async def list_words(
     q: str | None = None,
     case_sensitive: bool = False,
     detailed: bool = False,
+    sort_by: str | None = None,
+    order: str = Query(default="asc", pattern="^(asc|desc)$"),
     limit: int = Query(default=50, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
     db: AsyncSession = Depends(get_db),  # noqa: B008
@@ -127,8 +129,10 @@ async def list_words(
         conditions.append(Word.search(q, case_sensitive=case_sensitive))
 
     options = Word.eager_options() if detailed else None
+    sort_col = getattr(Word, sort_by) if sort_by and hasattr(Word, sort_by) else Word.id
+    order_expr = sort_col.desc() if order == "desc" else sort_col.asc()
     total, items = await _paginate(
-        db, Word, conditions, limit, offset, options=options, order_by=Word.id
+        db, Word, conditions, limit, offset, options=options, order_by=order_expr
     )
     dto: Any = WordV2DetailedResponse if detailed else WordResponse
     data = [dto.model_validate(w) for w in items]
