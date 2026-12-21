@@ -42,7 +42,7 @@ def _parse_csv_set(env_name: str) -> set[str]:
 def _verify_telegram_init_data(
     init_data: str, bot_token: str, max_age_seconds: int = 3600
 ) -> tuple[int, str | None] | None:
-    """Validate Telegram WebApp initData HMAC-SHA256, auth_date TTL, and return (user_id, username)."""
+    """Validate Telegram WebApp initData HMAC-SHA256, TTL, and return (user_id, username)."""
     parsed = dict(parse_qsl(init_data, keep_blank_values=True))
     received_hash = parsed.pop("hash", None)
     if not received_hash:

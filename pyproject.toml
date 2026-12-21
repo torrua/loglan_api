@@ -5,6 +5,15 @@ disable = [
     "C0115",  # missing-class-docstring
     "C0116",  # missing-function-docstring
     "R0903",  # too-few-public-methods
+    "E1102",  # SQLAlchemy func.count false positive
+    "R0913",  # FastAPI endpoint query params
+    "R0917",  # FastAPI positional endpoint params
+    "R0914",  # too-many-locals in route/sync handlers
+    "R0912",  # too-many-branches in route/sync handlers
+    "R0915",  # too-many-statements in route/sync handlers
+    "R0911",  # too-many-return-statements
+    "R1702",  # too-many-nested-blocks
+    "R0801",  # duplicate-code (PaginatedResponse / legacy v1)
 ]
 max-line-length = 100
 output-format = "text"

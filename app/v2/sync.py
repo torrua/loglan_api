@@ -12,7 +12,6 @@ from loglan_core import (
     Event,
     Setting,
     Type,
-    Word,
     t_connect_authors,
     t_connect_keys,
     t_connect_words,

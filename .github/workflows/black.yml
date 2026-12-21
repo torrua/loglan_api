@@ -1,6 +1,14 @@
 name: Black
 
-on: [push, pull_request]
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+concurrency:
+  group: black-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   lint:

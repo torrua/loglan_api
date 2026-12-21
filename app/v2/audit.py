@@ -100,8 +100,8 @@ def make_json_safe(value: Any) -> Any:
 
 def serialize_row(row: Any) -> dict[str, Any]:
     res: dict[str, Any] = make_json_safe(
-        dict(row._mapping)
-    )  # pylint: disable=protected-access
+        dict(row._mapping)  # pylint: disable=protected-access
+    )
     return res
 
 
