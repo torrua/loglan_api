@@ -1,38 +1,34 @@
 import os
 
 import uvicorn
-from app import engine as app_engine
-from app.engine import get_db
-from app.v2.router import v2_router
-from app.v2.sync import sync_router
-from fastapi import FastAPI, Request, status
+from fastapi import FastAPI, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
-from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.exc import SQLAlchemyError
+
+from app import engine as app_engine
+from app.engine import get_db
+from app.v2.errors import register_exception_handlers
+from app.v2.middleware import RateLimitMiddleware, RequestIDMiddleware
+from app.v2.router import v2_router
+from app.v2.sync import sync_router
 
 app = FastAPI(title="Loglan Dictionary API", version="2.0.0")
 
 _raw_origins = os.getenv("LOD_CORS_ORIGINS", "*")
 _cors_origins = [o.strip() for o in _raw_origins.split(",") if o.strip()] or ["*"]
+app.add_middleware(RateLimitMiddleware)
+app.add_middleware(RequestIDMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_cors_origins,
     allow_credentials="*" not in _cors_origins,
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["X-Sync-Reset-Required"],
+    expose_headers=["X-Sync-Reset-Required", "X-Request-ID", "Retry-After"],
 )
-
-
-@app.exception_handler(IntegrityError)
-async def integrity_error_handler(
-    _request: Request, _exc: IntegrityError
-) -> JSONResponse:
-    return JSONResponse(
-        status_code=status.HTTP_409_CONFLICT,
-        content={"detail": "Database integrity conflict"},
-    )
+register_exception_handlers(app)
 
 
 @app.get("/health", tags=["system"])

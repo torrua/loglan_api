@@ -1,42 +1,21 @@
 # BACKLOG.md
 
-Prioritized backlog based on the project audit.
+Completed items from earlier audits and remaining optional enhancements.
 
-## High Priority
+## Done (2026-12-15 – 2026-12-21)
 
-- [ ] **Fix Mypy strict errors (7 errors)**:
-  - `app/models.py:133` — missing type parameters for `list`
-  - `app/create_router.py:70, 92` — missing type parameters for `list` and `dict`
-  - `app/routers.py:54` — incompatible types passed to `create_router` (`ModelMetaclass` vs `Base`, `Callable` signature)
-- [ ] **Add automated tests**:
-  - Add `pytest` and `httpx` to `requirements-dev.txt`.
-  - Create `tests/` with smoke tests (FastAPI `TestClient` / `AsyncClient` with mocked DB session) and validator unit tests.
+- [x] Full `/api/v2` data parity (`word_count` on `types`/`authors`, `/api/v2/stats`, `/api/v2/health`, `affix_count` via `Type.type_x == "Affix"`, sorted `definitions`, `sort_by`/`order`).
+- [x] Disabled legacy v1 router in `main.py`.
+- [x] Added Alembic migrations (`001_create_change_log`, `002_upgrade_change_log_for_sync` with `JSONB`, `op_id NOT NULL UNIQUE`, `client_created_at`).
+- [x] Implemented append-only `change_log`, Trash, transactional restore (`FOR UPDATE` + conditional `UPDATE` + safe `setval`), M2M audit logging, and server-derived `AuthContext.actor`.
+- [x] Implemented two-way sync API (`/api/v2/sync/status`, `/api/v2/sync/pull`, `/api/v2/sync/push`) with `ChangeLogPage` envelope, `id_map`, `conflict_fields`, `410 Gone` cursor reset, and legacy key tolerance.
+- [x] Refactored `app/v2/router.py` into `app/v2/common.py` and `app/v2/routes/{words,catalog,system}.py`.
+- [x] Unified tests to `pytest`, fixed all `mypy` strict errors, restored `pylint` `10.00/10`, fixed Bandit B608, moved Bandit into `ci.yml`, optimized GitHub Actions workflows.
+- [x] Added RFC 9457 Problem Details, `X-Request-ID` + structured JSON access logging, and sliding-window rate limiting on `/api/v2/search` and `/api/v2/sync/push`.
 
-## Medium Priority
+## Future / Optional (YAGNI until needed)
 
-- [ ] **Update CI workflows**:
-  - Add `mypy` and `pytest` checks to `.github/workflows/`.
-- [ ] **Graceful env validation**:
-  - Consider `pydantic-settings` or lazy/lifespan DB initialization in `app/engine.py` so importing `app` without `LOD_DATABASE_URL_ASYNC` does not immediately raise `ValueError` during tooling/test discovery.
-
-## Low Priority
-
-- [ ] **Dependency & Python version check**:
-  - Review `requirements.txt` and `Dockerfile` (`python:3.12-alpine`) for any security or compatibility updates.
-- [ ] **Documentation**:
-  - Expand `README.md` with local setup instructions (`.env` example, running with `uvicorn`, running linters).
-
-## Future / YAGNI-Deferred (Add Only When Needed)
-
-- [ ] **`orjson` (`ORJSONResponse`)**:
-  - Add only when profiling shows `json.dumps` serialization is a measurable latency bottleneck.
-- [ ] **`granian` or `uvicorn[standard]` (`uvloop` + `httptools`)**:
-  - Add only when HTTP parsing / event-loop throughput becomes a bottleneck under real load.
-- [ ] **`pydantic-settings`**:
-  - Replace `os.getenv(...)` calls only when the number of config variables grows beyond a handful.
-- [ ] **Rate limiting (`slowapi` or reverse-proxy rules)**:
-  - Prefer Nginx/Caddy/Cloudflare rate limiting; add `slowapi` only if the API is exposed directly without a proxy.
-- [ ] **Observability (`prometheus-fastapi-instrumentator`, `structlog`, `sentry-sdk`)**:
-  - Add only when deploying to an environment with Prometheus/Grafana or Sentry.
-- [ ] **`uv` in `Dockerfile`**:
-  - Switch from `pip` to `uv` only if Docker image build time becomes a CI bottleneck.
+- [ ] **Word spellings table**: populate `spellings` / `spelling_count` once a canonical spellings table exists in `loglan_core`.
+- [ ] **Strict RBAC on restore**: optionally restrict `POST /api/v2/changes/{id}/restore` for deleted system entities (`event`, `type`) to `admin`.
+- [ ] **Metrics / OpenTelemetry**: add only if multi-instance scaling or SLO alerting becomes necessary.
+- [ ] **HTTP caching (`ETag` / `Cache-Control`)**: add on catalog endpoints if read traffic grows significantly.

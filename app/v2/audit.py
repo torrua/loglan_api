@@ -42,6 +42,8 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.v2.errors import problem_response
+
 audit_metadata = MetaData()
 
 _JSON_TYPE = JSON().with_variant(JSONB(), "postgresql")
@@ -330,11 +332,12 @@ async def list_changes_page(  # pylint: disable=too-many-arguments,too-many-posi
     min_id, latest_id = await get_change_bounds(db)
     if since_id is not None and since_id > 0:
         if min_id == 0 or min_id > since_id + 1:
-            return JSONResponse(
-                status_code=status.HTTP_410_GONE,
+            return problem_response(
+                status.HTTP_410_GONE,
+                "Sync cursor is older than available change_log history",
+                problem_type="sync-reset-required",
                 headers={"X-Sync-Reset-Required": "true"},
-                content={
-                    "detail": "Sync cursor is older than available change_log history",
+                extra={
                     "reset_required": True,
                     "min_available_change_id": min_id,
                     "latest_change_id": latest_id,

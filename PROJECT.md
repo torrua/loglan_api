@@ -2,29 +2,29 @@
 
 ## Loglan API
 
-Async REST API (v1 + v2) for querying and managing Loglan dictionary data, built on top of `loglan-core >= 0.7.1`.
+Async REST API v2 for the Loglan Online Dictionary (`LOD Manager`), built on top of `loglan-core >= 0.7.1`.
 
 ## Tech Stack
 
-- **Runtime**: Python 3.12
+- **Runtime**: Python 3.12 (dev) / `python:3.13-slim` (Docker with `uv`)
 - **Web Framework**: FastAPI + Starlette + Uvicorn
-- **ORM / DB**: SQLAlchemy 2.0 (async) + `asyncpg` (PostgreSQL) / `aiosqlite` (tests)
+- **ORM / DB**: SQLAlchemy 2.0 (async) + `asyncpg` (PostgreSQL), `aiosqlite` (tests)
+- **Migrations**: Alembic (service tables only — `audit_metadata`)
 - **Validation**: Pydantic v2
-- **Domain**: `loglan-core >= 0.7.1`
-- **Quality Tools**: Ruff, Mypy (strict), Bandit, Pytest (`pytest-asyncio`, `httpx`)
-- **Containerization**: Docker (`python:3.12-alpine`, non-root `appuser`, `HEALTHCHECK`)
+- **Quality & CI**: GitHub Actions (`ci.yml`: `mypy` + `bandit` + `pytest`, `black.yml`, `pylint_scores.yml`)
+- **Hosting**: Dokploy (GitHub App `DE-Dokploy` auto-deploy on push to `main`)
 
 ## Architecture
 
-- `main.py` initializes `FastAPI()`, `CORSMiddleware`, global `IntegrityError -> 409` handler, `GET /health`, and mounts v1 + v2 routers.
-- `app/engine.py` configures the async SQLAlchemy engine (`pool_pre_ping=True`, `pool_recycle=1800`) from `LOD_DATABASE_URL_ASYNC` and exposes `get_db`.
-- `app/routers.py` + `app/create_router.py` provide legacy `/api/v1/*` read-only endpoints (with bounded `limit`/`offset`).
-- `app/v2/router.py` + `app/v2/auth.py` provide `/api/v2/*` endpoints: full `loglan-core` search/filtering, pagination, `Word`/`Definition`/`Author`/`Event`/`Type`/`Syllable`/`Key` CRUD + M2M links, read-only `settings`, and RBAC (`editor`/`admin`) with Bearer, API-Key, and Telegram Mini App `initData` (TTL-checked).
-- `app/models.py` defines Pydantic v2 request/response schemas.
+- `main.py` wires CORS (`expose_headers`: `X-Sync-Reset-Required`, `X-Request-ID`, `Retry-After`), `RequestIDMiddleware`, `RateLimitMiddleware`, RFC 9457 error handlers, `v2_router`, and `sync_router`.
+- `app/v2/routes/` splits endpoints by domain: `words.py`, `catalog.py`, `system.py`, aggregated in `app/v2/router.py` with shared helpers in `app/v2/common.py`.
+- `app/v2/audit.py` manages append-only `change_log` (`JSONB` snapshots, `op_id NOT NULL UNIQUE`, `client_created_at`, transactional undo/restore with sequence sync).
+- `app/v2/sync.py` implements `/api/v2/sync/{status,pull,push}` with idempotency, dependency-ordered creates, `id_map` remapping, conflict detection (`conflict_fields`, `unique_constraint`), and per-op `SAVEPOINT`.
 
-## Current Status
+## Current Status (2026-12-21)
 
-- **Ruff**: `All checks passed!`
-- **Mypy**: 0 errors (`app`, `main.py`).
-- **Bandit**: 0 issues (`app`, `main.py`).
-- **Tests**: Automated async `pytest` suite (`tests/test_v2_api.py`, `tests/test_v2_write_api.py`).
+- **API**: `/api/v2` live on `https://api.logli.rutma.top` (31 OpenAPI paths / 47 operations); legacy v1 disabled.
+- **Pylint**: `10.00/10`.
+- **Mypy**: `strict = true`, 0 errors across 16+ source files.
+- **Tests**: Unified `pytest` suite (`tests/`).
+- **Security & Observability**: RFC 9457 Problem Details, `X-Request-ID` structured JSON logs, sliding-window rate limiting on `/api/v2/search` and `/api/v2/sync/push`, Bandit scan in CI.
