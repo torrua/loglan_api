@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import date, datetime, timezone
-from typing import Any
+from typing import Any, cast
 
 from fastapi import HTTPException, status
 from fastapi.responses import JSONResponse
@@ -75,11 +75,11 @@ change_log_table = Table(
 )
 
 ENTITY_TABLES: dict[str, Table] = {
-    "word": Word.__table__,
-    "definition": Definition.__table__,
-    "event": Event.__table__,
-    "type": Type.__table__,
-    "author": Author.__table__,
+    "word": cast(Table, Word.__table__),
+    "definition": cast(Table, Definition.__table__),
+    "event": cast(Table, Event.__table__),
+    "type": cast(Table, Type.__table__),
+    "author": cast(Table, Author.__table__),
 }
 
 
@@ -410,9 +410,9 @@ async def restore_change(  # pylint: disable=too-many-locals
 
     try:
         if entity_type == "word":
-            await upsert_row(db, Word.__table__, snapshot["word"])
+            await upsert_row(db, ENTITY_TABLES["word"], snapshot["word"])
             for def_row in snapshot.get("definitions", []):
-                await upsert_row(db, Definition.__table__, def_row)
+                await upsert_row(db, ENTITY_TABLES["definition"], def_row)
             await insert_ignore_m2m(
                 db, t_connect_words, snapshot.get("connect_words", [])
             )
@@ -427,7 +427,7 @@ async def restore_change(  # pylint: disable=too-many-locals
             word_id = entity_id
         elif entity_type == "definition":
             def_data = snapshot["definition"]
-            await upsert_row(db, Definition.__table__, def_data)
+            await upsert_row(db, ENTITY_TABLES["definition"], def_data)
             if entry["action"] == "update":
                 await db.execute(
                     delete(t_connect_keys).where(t_connect_keys.c.DID == entity_id)
@@ -438,7 +438,7 @@ async def restore_change(  # pylint: disable=too-many-locals
             await sync_pg_sequence(db, "definitions")
             word_id = int(def_data["word_id"])
         elif entity_type == "author":
-            await upsert_row(db, Author.__table__, snapshot["author"])
+            await upsert_row(db, ENTITY_TABLES["author"], snapshot["author"])
             await insert_ignore_m2m(
                 db, t_connect_authors, snapshot.get("connect_authors", [])
             )

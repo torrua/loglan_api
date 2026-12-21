@@ -299,12 +299,12 @@ async def _apply_create(  # pylint: disable=too-many-locals
                 )
                 if exists_def is not None:
                     continue
-            def_clean = deserialize_row(Definition.__table__, def_data)
+            def_clean = deserialize_row(ENTITY_TABLES["definition"], def_data)
             new_def_id = int(
                 await db.scalar(
-                    insert(Definition.__table__)
+                    insert(ENTITY_TABLES["definition"])
                     .values(**def_clean)
-                    .returning(Definition.__table__.c.id)
+                    .returning(ENTITY_TABLES["definition"].c.id)
                 )
                 or 0
             )
@@ -474,7 +474,7 @@ async def _apply_update_delete_restore(  # pylint: disable=too-many-locals,too-m
     elif op.entity_type == "word":
         for def_row in op.after.get("definitions", []):
             if isinstance(def_row, dict) and "id" in def_row:
-                await upsert_row(db, Definition.__table__, def_row)
+                await upsert_row(db, ENTITY_TABLES["definition"], def_row)
         await insert_ignore_m2m(
             db,
             t_connect_words,
