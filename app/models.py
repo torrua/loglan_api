@@ -4,7 +4,7 @@ import datetime as dt
 from datetime import date, datetime
 from typing import Annotated, Any, Generic, TypeVar
 
-from pydantic import BaseModel, ConfigDict, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 Str8 = Annotated[str, StringConstraints(max_length=8)]
 Str16 = Annotated[str, StringConstraints(max_length=16)]
@@ -191,16 +191,76 @@ class HealthResponse(BaseModel):
 
 class ChangeLogItem(BaseModel):
     id: int
-    op_id: str | None = None
+    op_id: str
     entity_type: str
     entity_id: int
     action: str
     actor: str
     source: str
     created_at: str
-    before_json: str | None = None
-    after_json: str | None = None
+    client_created_at: str | None = None
+    before: dict[str, Any] | None = None
+    after: dict[str, Any] | None = None
     reverted_by: int | None = None
+
+
+class ChangeLogPage(BaseModel):
+    items: list[ChangeLogItem]
+    latest_change_id: int
+    min_available_change_id: int
+    has_more: bool
+
+
+class SyncStatusResponse(BaseModel):
+    latest_change_id: int
+    min_available_change_id: int
+    server_time: str
+    db_version: int | None = None
+    db_release: str | None = None
+
+
+class SyncOperation(BaseModel):
+    op_id: str = Field(..., min_length=1, max_length=128)
+    entity_type: str
+    entity_id: int
+    action: str
+    created_at: str | None = None
+    base_change_id: int | None = None
+    before: dict[str, Any] | None = None
+    after: dict[str, Any] | None = None
+    force: bool = False
+
+
+class SyncPushRequest(BaseModel):
+    client_id: str = Field(..., min_length=1, max_length=128)
+    base_change_id: int = Field(default=0, ge=0)
+    operations: list[SyncOperation] = Field(..., max_length=100)
+
+
+class SyncOpResult(BaseModel):
+    op_id: str
+    status: str
+    entity_type: str | None = None
+    local_entity_id: int | None = None
+    server_entity_id: int | None = None
+    server_change_id: int | None = None
+    remote_change_id: int | None = None
+    remote_actor: str | None = None
+    reason: str | None = None
+    conflict_fields: list[str] | None = None
+    local: dict[str, Any] | None = None
+    remote: dict[str, Any] | None = None
+    message: str | None = None
+
+
+class SyncPushResponse(BaseModel):
+    latest_change_id: int
+    applied_count: int
+    duplicate_count: int
+    conflict_count: int
+    error_count: int
+    id_map: dict[str, dict[str, int]]
+    results: list[SyncOpResult]
 
 
 class RestoreResult(BaseModel):

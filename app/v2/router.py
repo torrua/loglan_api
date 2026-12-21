@@ -25,7 +25,7 @@ from app.models import (
     AuthorCreate,
     AuthorResponse,
     AuthorUpdate,
-    ChangeLogItem,
+    ChangeLogPage,
     DefinitionCreate,
     DefinitionResponse,
     DefinitionUpdate,
@@ -57,7 +57,7 @@ from app.models import (
     WordV2DetailedResponse,
 )
 from app.v2.audit import (
-    list_changes,
+    list_changes_page,
     record_change,
     restore_change,
     snapshot_entity,
@@ -1271,25 +1271,29 @@ async def health_check(
 
 @v2_router.get(
     "/changes",
-    response_model=list[ChangeLogItem],
+    response_model=ChangeLogPage,
     summary="List change_log audit entries (and trash)",
 )
 async def get_changes(
     limit: int = Query(default=50, ge=1, le=500),
+    since_id: int | None = Query(default=None, ge=0),
     entity_type: str | None = None,
     action: str | None = None,
     only_unreverted: bool = False,
     _auth: AuthContext = Depends(require_editor),  # noqa: B008
     db: AsyncSession = Depends(get_db),  # noqa: B008
-) -> list[ChangeLogItem]:
-    rows = await list_changes(
+) -> ChangeLogPage | Response:
+    page = await list_changes_page(
         db=db,
         limit=limit,
+        since_id=since_id,
         entity_type=entity_type,
         action=action,
         only_unreverted=only_unreverted,
     )
-    return [ChangeLogItem.model_validate(r) for r in rows]
+    if isinstance(page, Response):
+        return page
+    return ChangeLogPage.model_validate(page)
 
 
 @v2_router.post(

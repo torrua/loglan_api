@@ -1,13 +1,13 @@
-"""Append-only change_log audit trail, snapshot serialization, and transactional restore."""
+"""Append-only change_log audit trail (JSONB), snapshot serialization, and transactional restore."""
 
 from __future__ import annotations
 
-import json
 import uuid
 from datetime import date, datetime, timezone
 from typing import Any
 
 from fastapi import HTTPException, status
+from fastapi.responses import JSONResponse
 from loglan_core import (
     Author,
     Definition,
@@ -25,22 +25,26 @@ from sqlalchemy import (
     DateTime,
     Index,
     Integer,
+    JSON,
     MetaData,
     Table,
     Text,
     delete,
+    func,
     insert,
     or_,
     select,
     text,
     update,
 )
-from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.postgresql import JSONB, insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 audit_metadata = MetaData()
+
+_JSON_TYPE = JSON().with_variant(JSONB(), "postgresql")
 
 change_log_table = Table(
     "change_log",
@@ -51,15 +55,16 @@ change_log_table = Table(
         primary_key=True,
         autoincrement=True,
     ),
-    Column("op_id", Text, nullable=True),
+    Column("op_id", Text, nullable=False, unique=True),
     Column("entity_type", Text, nullable=False),
     Column("entity_id", Integer, nullable=False),
     Column("action", Text, nullable=False),
     Column("actor", Text, nullable=False),
     Column("source", Text, nullable=False),
     Column("created_at", Text, nullable=False),
-    Column("before_json", Text, nullable=True),
-    Column("after_json", Text, nullable=True),
+    Column("client_created_at", Text, nullable=True),
+    Column("before", _JSON_TYPE, nullable=True),
+    Column("after", _JSON_TYPE, nullable=True),
     Column(
         "reverted_by",
         BigInteger().with_variant(Integer, "sqlite"),
@@ -69,7 +74,7 @@ change_log_table = Table(
     Index("idx_change_log_created", "created_at"),
 )
 
-_ENTITY_TABLES: dict[str, Table] = {
+ENTITY_TABLES: dict[str, Table] = {
     "word": Word.__table__,
     "definition": Definition.__table__,
     "event": Event.__table__,
@@ -78,21 +83,30 @@ _ENTITY_TABLES: dict[str, Table] = {
 }
 
 
-def _now_iso() -> str:
+def now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _json_default(value: Any) -> Any:
+def make_json_safe(value: Any) -> Any:
+    """Convert dates/datetimes recursively into ISO-8601 strings for JSON/JSONB storage."""
     if isinstance(value, (datetime, date)):
         return value.isoformat()
-    raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
+    if isinstance(value, dict):
+        return {k: make_json_safe(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [make_json_safe(v) for v in value]
+    return value
 
 
-def _serialize_row(row: Any) -> dict[str, Any]:
-    return dict(row._mapping)  # pylint: disable=protected-access
+def serialize_row(row: Any) -> dict[str, Any]:
+    res: dict[str, Any] = make_json_safe(
+        dict(row._mapping)
+    )  # pylint: disable=protected-access
+    return res
 
 
-def _deserialize_row(table: Table, data: dict[str, Any]) -> dict[str, Any]:
+def deserialize_row(table: Table, data: dict[str, Any]) -> dict[str, Any]:
+    """Filter strictly to known table columns and parse ISO date/datetime strings."""
     parsed: dict[str, Any] = {}
     for col in table.columns:
         if col.name not in data:
@@ -109,14 +123,14 @@ def _deserialize_row(table: Table, data: dict[str, Any]) -> dict[str, Any]:
     return parsed
 
 
-def _get_dialect_name(db: AsyncSession) -> str:
+def get_dialect_name(db: AsyncSession) -> str:
     bind = db.get_bind()
     return bind.dialect.name if bind is not None else "postgresql"
 
 
-async def _upsert_row(db: AsyncSession, table: Table, data: dict[str, Any]) -> None:
-    values = _deserialize_row(table, data)
-    dialect = _get_dialect_name(db)
+async def upsert_row(db: AsyncSession, table: Table, data: dict[str, Any]) -> None:
+    values = deserialize_row(table, data)
+    dialect = get_dialect_name(db)
     update_cols = {k: v for k, v in values.items() if k != "id"}
     if dialect == "sqlite":
         stmt: Any = sqlite_insert(table).values(**values)
@@ -127,13 +141,17 @@ async def _upsert_row(db: AsyncSession, table: Table, data: dict[str, Any]) -> N
     await db.execute(stmt)
 
 
-async def _insert_ignore_m2m(
+async def insert_ignore_m2m(
     db: AsyncSession, table: Table, rows: list[dict[str, Any]]
 ) -> None:
     if not rows:
         return
-    dialect = _get_dialect_name(db)
-    for row in rows:
+    valid_cols = {c.name for c in table.columns}
+    dialect = get_dialect_name(db)
+    for raw_row in rows:
+        row = {k: v for k, v in raw_row.items() if k in valid_cols}
+        if not row:
+            continue
         if dialect == "sqlite":
             stmt: Any = sqlite_insert(table).values(**row).on_conflict_do_nothing()
         else:
@@ -141,8 +159,8 @@ async def _insert_ignore_m2m(
         await db.execute(stmt)
 
 
-async def _sync_pg_sequence(db: AsyncSession, table_name: str) -> None:
-    if _get_dialect_name(db) != "postgresql":
+async def sync_pg_sequence(db: AsyncSession, table_name: str) -> None:
+    if get_dialect_name(db) != "postgresql":
         return
     seq_name = await db.scalar(
         text("SELECT pg_get_serial_sequence(:table_name, 'id')"),
@@ -161,15 +179,30 @@ async def _sync_pg_sequence(db: AsyncSession, table_name: str) -> None:
     )
 
 
+async def get_change_bounds(db: AsyncSession) -> tuple[int, int]:
+    """Return (min_available_change_id, latest_change_id), or (0, 0) if empty."""
+    row = (
+        await db.execute(
+            select(
+                func.min(change_log_table.c.id),  # pylint: disable=not-callable
+                func.max(change_log_table.c.id),  # pylint: disable=not-callable
+            )
+        )
+    ).first()
+    if row is None or row[0] is None or row[1] is None:
+        return 0, 0
+    return int(row[0]), int(row[1])
+
+
 async def snapshot_entity(
     db: AsyncSession, entity_type: str, entity_id: int
 ) -> dict[str, Any] | None:
-    """Capture a lossless raw-column JSON-compatible snapshot of an entity and its M2M links."""
-    table = _ENTITY_TABLES[entity_type]
+    """Capture a lossless raw-column JSON snapshot of an entity and its M2M links."""
+    table = ENTITY_TABLES[entity_type]
     row = (await db.execute(select(table).where(table.c.id == entity_id))).first()
     if row is None:
         return None
-    base = _serialize_row(row)
+    base = serialize_row(row)
 
     if entity_type == "word":
         defs = (
@@ -179,11 +212,11 @@ async def snapshot_entity(
                 .order_by(Definition.__table__.c.position, Definition.__table__.c.id)
             )
         ).all()
-        def_rows = [_serialize_row(r) for r in defs]
+        def_rows = [serialize_row(r) for r in defs]
         def_ids = [int(d["id"]) for d in def_rows]
 
         cw_rows = [
-            _serialize_row(r)
+            serialize_row(r)
             for r in (
                 await db.execute(
                     select(t_connect_words).where(
@@ -196,7 +229,7 @@ async def snapshot_entity(
             ).all()
         ]
         ca_rows = [
-            _serialize_row(r)
+            serialize_row(r)
             for r in (
                 await db.execute(
                     select(t_connect_authors).where(
@@ -208,7 +241,7 @@ async def snapshot_entity(
         ck_rows: list[dict[str, Any]] = []
         if def_ids:
             ck_rows = [
-                _serialize_row(r)
+                serialize_row(r)
                 for r in (
                     await db.execute(
                         select(t_connect_keys).where(t_connect_keys.c.DID.in_(def_ids))
@@ -225,7 +258,7 @@ async def snapshot_entity(
 
     if entity_type == "definition":
         ck_rows = [
-            _serialize_row(r)
+            serialize_row(r)
             for r in (
                 await db.execute(
                     select(t_connect_keys).where(t_connect_keys.c.DID == entity_id)
@@ -236,7 +269,7 @@ async def snapshot_entity(
 
     if entity_type == "author":
         ca_rows = [
-            _serialize_row(r)
+            serialize_row(r)
             for r in (
                 await db.execute(
                     select(t_connect_authors).where(
@@ -259,55 +292,78 @@ async def record_change(  # pylint: disable=too-many-arguments,too-many-position
     source: str,
     before: dict[str, Any] | None,
     after: dict[str, Any] | None,
+    op_id: str | None = None,
+    client_created_at: str | None = None,
 ) -> int:
     """Insert an append-only row into change_log inside the active transaction."""
-    before_json = (
-        json.dumps(before, default=_json_default, ensure_ascii=False)
-        if before is not None
-        else None
-    )
-    after_json = (
-        json.dumps(after, default=_json_default, ensure_ascii=False)
-        if after is not None
-        else None
-    )
     stmt = (
         insert(change_log_table)
         .values(
-            op_id=uuid.uuid4().hex,
+            op_id=op_id or uuid.uuid4().hex,
             entity_type=entity_type,
             entity_id=entity_id,
             action=action,
             actor=actor,
             source=source,
-            created_at=_now_iso(),
-            before_json=before_json,
-            after_json=after_json,
+            created_at=now_iso(),
+            client_created_at=client_created_at,
+            before=make_json_safe(before) if before is not None else None,
+            after=make_json_safe(after) if after is not None else None,
             reverted_by=None,
         )
         .returning(change_log_table.c.id)
     )
-    change_id: int = int(await db.scalar(stmt) or 0)
-    return change_id
+    return int(await db.scalar(stmt) or 0)
 
 
-async def list_changes(
+async def list_changes_page(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     db: AsyncSession,
     limit: int = 50,
+    since_id: int | None = None,
     entity_type: str | None = None,
     action: str | None = None,
     only_unreverted: bool = False,
-) -> list[dict[str, Any]]:
-    stmt = select(change_log_table).order_by(change_log_table.c.id.desc())
+) -> dict[str, Any] | JSONResponse:
+    """Return a unified paginated change_log envelope, or 410 Gone if since_id is pruned."""
+    min_id, latest_id = await get_change_bounds(db)
+    if since_id is not None and since_id > 0:
+        if min_id == 0 or min_id > since_id + 1:
+            return JSONResponse(
+                status_code=status.HTTP_410_GONE,
+                headers={"X-Sync-Reset-Required": "true"},
+                content={
+                    "detail": "Sync cursor is older than available change_log history",
+                    "reset_required": True,
+                    "min_available_change_id": min_id,
+                    "latest_change_id": latest_id,
+                },
+            )
+
+    clamped_limit = max(1, min(limit, 500))
+    stmt = select(change_log_table)
+    if since_id is not None:
+        stmt = stmt.where(change_log_table.c.id > since_id).order_by(
+            change_log_table.c.id.asc()
+        )
+    else:
+        stmt = stmt.order_by(change_log_table.c.id.desc())
     if entity_type:
         stmt = stmt.where(change_log_table.c.entity_type == entity_type)
     if action:
         stmt = stmt.where(change_log_table.c.action == action)
     if only_unreverted:
         stmt = stmt.where(change_log_table.c.reverted_by.is_(None))
-    stmt = stmt.limit(max(1, min(limit, 500)))
+    stmt = stmt.limit(clamped_limit + 1)
+
     rows = (await db.execute(stmt)).all()
-    return [_serialize_row(r) for r in rows]
+    has_more = len(rows) > clamped_limit
+    items = [serialize_row(r) for r in rows[:clamped_limit]]
+    return {
+        "items": items,
+        "latest_change_id": latest_id,
+        "min_available_change_id": min_id,
+        "has_more": has_more,
+    }
 
 
 async def restore_change(  # pylint: disable=too-many-locals
@@ -315,7 +371,7 @@ async def restore_change(  # pylint: disable=too-many-locals
 ) -> dict[str, Any]:
     """Revert a delete/update change_log entry atomically and append a restore record."""
     select_stmt = select(change_log_table).where(change_log_table.c.id == change_id)
-    if _get_dialect_name(db) != "sqlite":
+    if get_dialect_name(db) != "sqlite":
         select_stmt = select_stmt.with_for_update()
     row = (await db.execute(select_stmt)).first()
     if row is None:
@@ -323,7 +379,7 @@ async def restore_change(  # pylint: disable=too-many-locals
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Change log entry not found",
         )
-    entry = _serialize_row(row)
+    entry = serialize_row(row)
     if entry["reverted_by"] is not None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -334,22 +390,16 @@ async def restore_change(  # pylint: disable=too-many-locals
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Cannot restore entry with action '{entry['action']}'",
         )
-    if not entry["before_json"]:
+    snapshot = entry["before"]
+    if not isinstance(snapshot, dict):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Cannot restore entry: before_json is missing",
+            detail="Cannot restore entry: before snapshot is missing",
         )
-    try:
-        snapshot = json.loads(entry["before_json"])
-    except json.JSONDecodeError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Cannot restore entry: invalid before_json",
-        ) from exc
 
     entity_type: str = entry["entity_type"]
     entity_id: int = int(entry["entity_id"])
-    if entity_type not in _ENTITY_TABLES:
+    if entity_type not in ENTITY_TABLES:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Unsupported entity_type '{entity_type}'",
@@ -360,43 +410,43 @@ async def restore_change(  # pylint: disable=too-many-locals
 
     try:
         if entity_type == "word":
-            await _upsert_row(db, Word.__table__, snapshot["word"])
+            await upsert_row(db, Word.__table__, snapshot["word"])
             for def_row in snapshot.get("definitions", []):
-                await _upsert_row(db, Definition.__table__, def_row)
-            await _insert_ignore_m2m(
+                await upsert_row(db, Definition.__table__, def_row)
+            await insert_ignore_m2m(
                 db, t_connect_words, snapshot.get("connect_words", [])
             )
-            await _insert_ignore_m2m(
+            await insert_ignore_m2m(
                 db, t_connect_authors, snapshot.get("connect_authors", [])
             )
-            await _insert_ignore_m2m(
+            await insert_ignore_m2m(
                 db, t_connect_keys, snapshot.get("connect_keys", [])
             )
-            await _sync_pg_sequence(db, "words")
-            await _sync_pg_sequence(db, "definitions")
+            await sync_pg_sequence(db, "words")
+            await sync_pg_sequence(db, "definitions")
             word_id = entity_id
         elif entity_type == "definition":
             def_data = snapshot["definition"]
-            await _upsert_row(db, Definition.__table__, def_data)
+            await upsert_row(db, Definition.__table__, def_data)
             if entry["action"] == "update":
                 await db.execute(
                     delete(t_connect_keys).where(t_connect_keys.c.DID == entity_id)
                 )
-            await _insert_ignore_m2m(
+            await insert_ignore_m2m(
                 db, t_connect_keys, snapshot.get("connect_keys", [])
             )
-            await _sync_pg_sequence(db, "definitions")
+            await sync_pg_sequence(db, "definitions")
             word_id = int(def_data["word_id"])
         elif entity_type == "author":
-            await _upsert_row(db, Author.__table__, snapshot["author"])
-            await _insert_ignore_m2m(
+            await upsert_row(db, Author.__table__, snapshot["author"])
+            await insert_ignore_m2m(
                 db, t_connect_authors, snapshot.get("connect_authors", [])
             )
-            await _sync_pg_sequence(db, "authors")
+            await sync_pg_sequence(db, "authors")
         else:
-            tbl = _ENTITY_TABLES[entity_type]
-            await _upsert_row(db, tbl, snapshot[entity_type])
-            await _sync_pg_sequence(db, tbl.name)
+            tbl = ENTITY_TABLES[entity_type]
+            await upsert_row(db, tbl, snapshot[entity_type])
+            await sync_pg_sequence(db, tbl.name)
     except IntegrityError as exc:
         await db.rollback()
         raise HTTPException(

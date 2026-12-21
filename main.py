@@ -4,6 +4,7 @@ import uvicorn
 from app import engine as app_engine
 from app.engine import get_db
 from app.v2.router import v2_router
+from app.v2.sync import sync_router
 from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -20,6 +21,7 @@ app.add_middleware(
     allow_credentials="*" not in _cors_origins,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["X-Sync-Reset-Required"],
 )
 
 
@@ -64,6 +66,7 @@ async def health_check() -> JSONResponse:
 
 
 app.include_router(v2_router)
+app.include_router(sync_router)
 
 
 if __name__ == "__main__":
