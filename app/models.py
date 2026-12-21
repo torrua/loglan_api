@@ -189,6 +189,31 @@ class HealthResponse(BaseModel):
     database: str
 
 
+class ChangeLogItem(BaseModel):
+    id: int
+    op_id: str | None = None
+    entity_type: str
+    entity_id: int
+    action: str
+    actor: str
+    source: str
+    created_at: str
+    before_json: str | None = None
+    after_json: str | None = None
+    reverted_by: int | None = None
+
+
+class RestoreResult(BaseModel):
+    entity_type: str
+    entity_id: int
+    word_id: int | None = None
+    restore_change_id: int
+
+
+class DeleteResponse(BaseModel):
+    change_id: int
+
+
 class PaginatedResponse(BaseModel, Generic[T]):
     result: bool = True
     total: int

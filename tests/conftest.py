@@ -7,6 +7,7 @@ from collections.abc import AsyncGenerator
 
 import pytest_asyncio
 from app.engine import get_db
+from app.v2.audit import audit_metadata
 from httpx import ASGITransport, AsyncClient
 from loglan_core import (
     Author,
@@ -28,10 +29,13 @@ async def db_session() -> AsyncGenerator[AsyncSession, None]:
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        await conn.run_sync(audit_metadata.create_all)
 
     maker = async_sessionmaker(bind=engine, expire_on_commit=False)
     async with maker() as session:
-        t_prim = Type(type_="C-Prim", type_x="Predicate", group="Prim", parentable=False)
+        t_prim = Type(
+            type_="C-Prim", type_x="Predicate", group="Prim", parentable=False
+        )
         t_afx = Type(type_="Afx", type_x="Affix", group="Affix", parentable=True)
         t_cpx = Type(type_="2-Cpx", type_x="Predicate", group="Cpx", parentable=True)
         ev1 = Event(

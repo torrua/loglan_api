@@ -16,7 +16,9 @@ async def test_v2_words_filters_and_pagination(client: AsyncClient) -> None:
     assert len(payload["data"]) == 2
 
     # Filter by key + language
-    res_ru = await client.get("/api/v2/words", params={"key": "действие", "language": "ru"})
+    res_ru = await client.get(
+        "/api/v2/words", params={"key": "действие", "language": "ru"}
+    )
     assert res_ru.status_code == 200
     assert [w["name"] for w in res_ru.json()["data"]] == ["kakto"]
 
@@ -34,7 +36,9 @@ async def test_v2_words_filters_and_pagination(client: AsyncClient) -> None:
 
 @pytest.mark.asyncio
 async def test_v2_word_detail_and_derivatives(client: AsyncClient) -> None:
-    res = await client.get("/api/v2/words", params={"name": "kakto", "detailed": "true"})
+    res = await client.get(
+        "/api/v2/words", params={"name": "kakto", "detailed": "true"}
+    )
     assert res.status_code == 200
     word = res.json()["data"][0]
     assert word["year"] == 1975
@@ -55,11 +59,15 @@ async def test_v2_word_detail_and_derivatives(client: AsyncClient) -> None:
 
 @pytest.mark.asyncio
 async def test_v2_definitions_keys_types_events_syllables(client: AsyncClient) -> None:
-    defs_ru = await client.get("/api/v2/definitions", params={"language": "ru", "q": "действие"})
+    defs_ru = await client.get(
+        "/api/v2/definitions", params={"language": "ru", "q": "действие"}
+    )
     assert defs_ru.status_code == 200
     assert len(defs_ru.json()["data"]) == 1
 
-    keys_ru = await client.get("/api/v2/keys", params={"language": "ru", "word": "действ*"})
+    keys_ru = await client.get(
+        "/api/v2/keys", params={"language": "ru", "word": "действ*"}
+    )
     assert keys_ru.status_code == 200
     assert keys_ru.json()["data"][0]["word"] == "действие"
 
@@ -79,7 +87,9 @@ async def test_v2_definitions_keys_types_events_syllables(client: AsyncClient) -
     assert ev_words.status_code == 200
     assert [w["name"] for w in ev_words.json()["appeared"]] == ["prukao"]
 
-    search_ru = await client.get("/api/v2/search", params={"query": "действ", "language": "ru"})
+    search_ru = await client.get(
+        "/api/v2/search", params={"query": "действ", "language": "ru"}
+    )
     assert search_ru.status_code == 200
     search_payload = search_ru.json()
     assert search_payload["total"] == 1
@@ -143,4 +153,3 @@ async def test_v1_router_pagination_bounds(client: AsyncClient) -> None:
     res = await client.get("/api/v1/words/", params={"limit": 1, "offset": 0})
     assert res.status_code == 200
     assert res.json()["count"] == 1
-

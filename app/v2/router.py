@@ -25,9 +25,11 @@ from app.models import (
     AuthorCreate,
     AuthorResponse,
     AuthorUpdate,
+    ChangeLogItem,
     DefinitionCreate,
     DefinitionResponse,
     DefinitionUpdate,
+    DeleteResponse,
     EventCreate,
     EventResponse,
     EventUpdate,
@@ -37,6 +39,7 @@ from app.models import (
     KeyResponse,
     KeyUpdate,
     PaginatedResponse,
+    RestoreResult,
     SearchHit,
     SettingResponse,
     StatsResponse,
@@ -53,7 +56,13 @@ from app.models import (
     WordUpdate,
     WordV2DetailedResponse,
 )
-from app.v2.auth import require_role
+from app.v2.audit import (
+    list_changes,
+    record_change,
+    restore_change,
+    snapshot_entity,
+)
+from app.v2.auth import AuthContext, require_role
 
 require_editor = require_role("editor")
 require_admin = require_role("admin")
@@ -599,14 +608,19 @@ async def _sync_definition_keys(
     "/words",
     response_model=WordResponse,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_editor)],
 )
 async def create_word(
     payload: WordCreate,
+    auth: AuthContext = Depends(require_editor),  # noqa: B008
     db: AsyncSession = Depends(get_db),  # noqa: B008
 ) -> WordResponse:
     word = Word(**payload.model_dump())
     db.add(word)
+    await db.flush()
+    after = await snapshot_entity(db, "word", word.id)
+    await record_change(
+        db, "word", word.id, "create", auth.actor, auth.source, None, after
+    )
     await db.commit()
     await db.refresh(word)
     return WordResponse.model_validate(word)
@@ -615,18 +629,24 @@ async def create_word(
 @v2_router.patch(
     "/words/{word_id}",
     response_model=WordResponse,
-    dependencies=[Depends(require_editor)],
 )
 async def update_word(
     word_id: int,
     payload: WordUpdate,
+    auth: AuthContext = Depends(require_editor),  # noqa: B008
     db: AsyncSession = Depends(get_db),  # noqa: B008
 ) -> WordResponse:
     word = await db.get(Word, word_id)
     if word is None:
         raise HTTPException(status_code=404, detail="Word not found")
+    before = await snapshot_entity(db, "word", word.id)
     for field, value in payload.model_dump(exclude_unset=True).items():
         setattr(word, field, value)
+    await db.flush()
+    after = await snapshot_entity(db, "word", word.id)
+    await record_change(
+        db, "word", word.id, "update", auth.actor, auth.source, before, after
+    )
     await db.commit()
     await db.refresh(word)
     return WordResponse.model_validate(word)
@@ -634,30 +654,36 @@ async def update_word(
 
 @v2_router.delete(
     "/words/{word_id}",
-    status_code=status.HTTP_204_NO_CONTENT,
-    dependencies=[Depends(require_admin)],
+    response_model=DeleteResponse,
+    status_code=status.HTTP_200_OK,
 )
 async def delete_word(
     word_id: int,
+    auth: AuthContext = Depends(require_admin),  # noqa: B008
     db: AsyncSession = Depends(get_db),  # noqa: B008
-) -> Response:
+) -> DeleteResponse:
     word = await db.get(Word, word_id)
     if word is None:
         raise HTTPException(status_code=404, detail="Word not found")
+    before = await snapshot_entity(db, "word", word.id)
     await db.delete(word)
+    await db.flush()
+    change_id = await record_change(
+        db, "word", word_id, "delete", auth.actor, auth.source, before, None
+    )
     await db.commit()
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+    return DeleteResponse(change_id=change_id)
 
 
 @v2_router.post(
     "/words/{word_id}/definitions",
     response_model=DefinitionResponse,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_editor)],
 )
 async def create_definition(
     word_id: int,
     payload: DefinitionCreate,
+    auth: AuthContext = Depends(require_editor),  # noqa: B008
     db: AsyncSession = Depends(get_db),  # noqa: B008
 ) -> DefinitionResponse:
     word = await db.get(Word, word_id)
@@ -669,6 +695,18 @@ async def create_definition(
     )
     definition = Definition(word_id=word_id, keys=keys, **data)
     db.add(definition)
+    await db.flush()
+    after = await snapshot_entity(db, "definition", definition.id)
+    await record_change(
+        db,
+        "definition",
+        definition.id,
+        "create",
+        auth.actor,
+        auth.source,
+        None,
+        after,
+    )
     await db.commit()
     await db.refresh(definition)
     return DefinitionResponse.model_validate(definition)
@@ -677,21 +715,34 @@ async def create_definition(
 @v2_router.patch(
     "/definitions/{def_id}",
     response_model=DefinitionResponse,
-    dependencies=[Depends(require_editor)],
 )
 async def update_definition(
     def_id: int,
     payload: DefinitionUpdate,
+    auth: AuthContext = Depends(require_editor),  # noqa: B008
     db: AsyncSession = Depends(get_db),  # noqa: B008
 ) -> DefinitionResponse:
     definition = await db.get(Definition, def_id)
     if definition is None:
         raise HTTPException(status_code=404, detail="Definition not found")
+    before = await snapshot_entity(db, "definition", definition.id)
     updates = payload.model_dump(exclude_unset=True, exclude={"keys"})
     for field, value in updates.items():
         setattr(definition, field, value)
     if payload.keys is not None or "body" in updates:
         await _sync_definition_keys(db, definition, payload.keys)
+    await db.flush()
+    after = await snapshot_entity(db, "definition", definition.id)
+    await record_change(
+        db,
+        "definition",
+        definition.id,
+        "update",
+        auth.actor,
+        auth.source,
+        before,
+        after,
+    )
     await db.commit()
     await db.refresh(definition)
     return DefinitionResponse.model_validate(definition)
@@ -699,51 +750,103 @@ async def update_definition(
 
 @v2_router.delete(
     "/definitions/{def_id}",
-    status_code=status.HTTP_204_NO_CONTENT,
-    dependencies=[Depends(require_admin)],
+    response_model=DeleteResponse,
+    status_code=status.HTTP_200_OK,
 )
 async def delete_definition(
     def_id: int,
+    auth: AuthContext = Depends(require_admin),  # noqa: B008
     db: AsyncSession = Depends(get_db),  # noqa: B008
-) -> Response:
+) -> DeleteResponse:
     definition = await db.get(Definition, def_id)
     if definition is None:
         raise HTTPException(status_code=404, detail="Definition not found")
+    before = await snapshot_entity(db, "definition", definition.id)
     await db.delete(definition)
+    await db.flush()
+    change_id = await record_change(
+        db, "definition", def_id, "delete", auth.actor, auth.source, before, None
+    )
     await db.commit()
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+    return DeleteResponse(change_id=change_id)
 
 
-async def _create_entity(
-    db: AsyncSession, model: type[Any], payload: Any, dto: Any
+async def _create_entity(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    db: AsyncSession,
+    model: type[Any],
+    payload: Any,
+    dto: Any,
+    entity_type: str | None = None,
+    auth: AuthContext | None = None,
 ) -> Any:
     obj = model(**payload.model_dump())
     db.add(obj)
+    await db.flush()
+    if entity_type and auth is not None:
+        after = await snapshot_entity(db, entity_type, obj.id)
+        await record_change(
+            db, entity_type, obj.id, "create", auth.actor, auth.source, None, after
+        )
     await db.commit()
     await db.refresh(obj)
     return dto.model_validate(obj)
 
 
-async def _patch_entity(
-    db: AsyncSession, model: type[Any], item_id: int, payload: Any, dto: Any, label: str
+async def _patch_entity(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    db: AsyncSession,
+    model: type[Any],
+    item_id: int,
+    payload: Any,
+    dto: Any,
+    label: str,
+    entity_type: str | None = None,
+    auth: AuthContext | None = None,
 ) -> Any:
     obj = await db.get(model, item_id)
     if obj is None:
         raise HTTPException(status_code=404, detail=f"{label} not found")
+    before = (
+        await snapshot_entity(db, entity_type, obj.id)
+        if entity_type and auth is not None
+        else None
+    )
     for field, value in payload.model_dump(exclude_unset=True).items():
         setattr(obj, field, value)
+    await db.flush()
+    if entity_type and auth is not None:
+        after = await snapshot_entity(db, entity_type, obj.id)
+        await record_change(
+            db, entity_type, obj.id, "update", auth.actor, auth.source, before, after
+        )
     await db.commit()
     await db.refresh(obj)
     return dto.model_validate(obj)
 
 
-async def _delete_entity(
-    db: AsyncSession, model: type[Any], item_id: int, label: str
-) -> Response:
+async def _delete_entity(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    db: AsyncSession,
+    model: type[Any],
+    item_id: int,
+    label: str,
+    entity_type: str | None = None,
+    auth: AuthContext | None = None,
+) -> Response | DeleteResponse:
     obj = await db.get(model, item_id)
     if obj is None:
         raise HTTPException(status_code=404, detail=f"{label} not found")
+    before = (
+        await snapshot_entity(db, entity_type, obj.id)
+        if entity_type and auth is not None
+        else None
+    )
     await db.delete(obj)
+    await db.flush()
+    if entity_type and auth is not None:
+        change_id = await record_change(
+            db, entity_type, item_id, "delete", auth.actor, auth.source, before, None
+        )
+        await db.commit()
+        return DeleteResponse(change_id=change_id)
     await db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -752,66 +855,82 @@ async def _delete_entity(
     "/authors",
     response_model=AuthorResponse,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_editor)],
 )
 async def create_author(
     payload: AuthorCreate,
+    auth: AuthContext = Depends(require_editor),  # noqa: B008
     db: AsyncSession = Depends(get_db),  # noqa: B008
 ) -> AuthorResponse:
-    res: AuthorResponse = await _create_entity(db, Author, payload, AuthorResponse)
+    res: AuthorResponse = await _create_entity(
+        db, Author, payload, AuthorResponse, entity_type="author", auth=auth
+    )
     return res
 
 
 @v2_router.patch(
     "/authors/{author_id}",
     response_model=AuthorResponse,
-    dependencies=[Depends(require_editor)],
 )
 async def update_author(
     author_id: int,
     payload: AuthorUpdate,
+    auth: AuthContext = Depends(require_editor),  # noqa: B008
     db: AsyncSession = Depends(get_db),  # noqa: B008
 ) -> AuthorResponse:
     res: AuthorResponse = await _patch_entity(
-        db, Author, author_id, payload, AuthorResponse, "Author"
+        db,
+        Author,
+        author_id,
+        payload,
+        AuthorResponse,
+        "Author",
+        entity_type="author",
+        auth=auth,
     )
     return res
 
 
 @v2_router.delete(
     "/authors/{author_id}",
-    status_code=status.HTTP_204_NO_CONTENT,
-    dependencies=[Depends(require_admin)],
+    response_model=DeleteResponse,
+    status_code=status.HTTP_200_OK,
 )
 async def delete_author(
     author_id: int,
+    auth: AuthContext = Depends(require_admin),  # noqa: B008
     db: AsyncSession = Depends(get_db),  # noqa: B008
-) -> Response:
-    return await _delete_entity(db, Author, author_id, "Author")
+) -> DeleteResponse:
+    res = await _delete_entity(
+        db, Author, author_id, "Author", entity_type="author", auth=auth
+    )
+    assert isinstance(res, DeleteResponse)
+    return res
 
 
 @v2_router.post(
     "/events",
     response_model=EventResponse,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_admin)],
 )
 async def create_event(
     payload: EventCreate,
+    auth: AuthContext = Depends(require_admin),  # noqa: B008
     db: AsyncSession = Depends(get_db),  # noqa: B008
 ) -> EventResponse:
-    res: EventResponse = await _create_entity(db, Event, payload, EventResponse)
+    res: EventResponse = await _create_entity(
+        db, Event, payload, EventResponse, entity_type="event", auth=auth
+    )
     return res
 
 
 @v2_router.post(
     "/words/{word_id}/authors/{author_id}",
     status_code=status.HTTP_204_NO_CONTENT,
-    dependencies=[Depends(require_editor)],
 )
 async def link_word_author(
     word_id: int,
     author_id: int,
+    auth: AuthContext = Depends(require_editor),  # noqa: B008
     db: AsyncSession = Depends(get_db),  # noqa: B008
 ) -> Response:
     word = await db.get(Word, word_id)
@@ -822,7 +941,13 @@ async def link_word_author(
         raise HTTPException(status_code=404, detail="Author not found")
     authors: list[Author] = await word.awaitable_attrs.authors
     if all(a.id != author_id for a in authors):
+        before = await snapshot_entity(db, "word", word_id)
         authors.append(author)
+        await db.flush()
+        after = await snapshot_entity(db, "word", word_id)
+        await record_change(
+            db, "word", word_id, "update", auth.actor, auth.source, before, after
+        )
         await db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -830,30 +955,38 @@ async def link_word_author(
 @v2_router.delete(
     "/words/{word_id}/authors/{author_id}",
     status_code=status.HTTP_204_NO_CONTENT,
-    dependencies=[Depends(require_admin)],
 )
 async def unlink_word_author(
     word_id: int,
     author_id: int,
+    auth: AuthContext = Depends(require_admin),  # noqa: B008
     db: AsyncSession = Depends(get_db),  # noqa: B008
 ) -> Response:
     word = await db.get(Word, word_id)
     if word is None:
         raise HTTPException(status_code=404, detail="Word not found")
     authors: list[Author] = await word.awaitable_attrs.authors
-    word.authors = [a for a in authors if a.id != author_id]
-    await db.commit()
+    new_authors = [a for a in authors if a.id != author_id]
+    if len(new_authors) != len(authors):
+        before = await snapshot_entity(db, "word", word_id)
+        word.authors = new_authors
+        await db.flush()
+        after = await snapshot_entity(db, "word", word_id)
+        await record_change(
+            db, "word", word_id, "update", auth.actor, auth.source, before, after
+        )
+        await db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @v2_router.post(
     "/words/{word_id}/derivatives/{child_id}",
     status_code=status.HTTP_204_NO_CONTENT,
-    dependencies=[Depends(require_editor)],
 )
 async def link_word_derivative(
     word_id: int,
     child_id: int,
+    auth: AuthContext = Depends(require_editor),  # noqa: B008
     db: AsyncSession = Depends(get_db),  # noqa: B008
 ) -> Response:
     if word_id == child_id:
@@ -866,7 +999,13 @@ async def link_word_derivative(
         raise HTTPException(status_code=404, detail="Child word not found")
     derivatives: list[Word] = await parent.awaitable_attrs.derivatives
     if all(d.id != child_id for d in derivatives):
+        before = await snapshot_entity(db, "word", word_id)
         derivatives.append(child)
+        await db.flush()
+        after = await snapshot_entity(db, "word", word_id)
+        await record_change(
+            db, "word", word_id, "update", auth.actor, auth.source, before, after
+        )
         await db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -874,37 +1013,51 @@ async def link_word_derivative(
 @v2_router.delete(
     "/words/{word_id}/derivatives/{child_id}",
     status_code=status.HTTP_204_NO_CONTENT,
-    dependencies=[Depends(require_admin)],
 )
 async def unlink_word_derivative(
     word_id: int,
     child_id: int,
+    auth: AuthContext = Depends(require_admin),  # noqa: B008
     db: AsyncSession = Depends(get_db),  # noqa: B008
 ) -> Response:
     parent = await db.get(Word, word_id)
     if parent is None:
         raise HTTPException(status_code=404, detail="Parent word not found")
     derivatives: list[Word] = await parent.awaitable_attrs.derivatives
-    parent.derivatives = [d for d in derivatives if d.id != child_id]
-    await db.commit()
+    new_derivatives = [d for d in derivatives if d.id != child_id]
+    if len(new_derivatives) != len(derivatives):
+        before = await snapshot_entity(db, "word", word_id)
+        parent.derivatives = new_derivatives
+        await db.flush()
+        after = await snapshot_entity(db, "word", word_id)
+        await record_change(
+            db, "word", word_id, "update", auth.actor, auth.source, before, after
+        )
+        await db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @v2_router.patch(
     "/events/{event_id}",
     response_model=EventResponse,
-    dependencies=[Depends(require_admin)],
 )
 async def update_event(
     event_id: int,
     payload: EventUpdate,
+    auth: AuthContext = Depends(require_admin),  # noqa: B008
     db: AsyncSession = Depends(get_db),  # noqa: B008
 ) -> EventResponse:
     ev = await _resolve_event(db, event_id)
     if ev is None:
         raise HTTPException(status_code=404, detail="Event not found")
+    before = await snapshot_entity(db, "event", ev.id)
     for field, value in payload.model_dump(exclude_unset=True).items():
         setattr(ev, field, value)
+    await db.flush()
+    after = await snapshot_entity(db, "event", ev.id)
+    await record_change(
+        db, "event", ev.id, "update", auth.actor, auth.source, before, after
+    )
     await db.commit()
     await db.refresh(ev)
     return EventResponse.model_validate(ev)
@@ -912,61 +1065,73 @@ async def update_event(
 
 @v2_router.delete(
     "/events/{event_id}",
-    status_code=status.HTTP_204_NO_CONTENT,
-    dependencies=[Depends(require_admin)],
+    response_model=DeleteResponse,
+    status_code=status.HTTP_200_OK,
 )
 async def delete_event(
     event_id: int,
+    auth: AuthContext = Depends(require_admin),  # noqa: B008
     db: AsyncSession = Depends(get_db),  # noqa: B008
-) -> Response:
+) -> DeleteResponse:
     ev = await _resolve_event(db, event_id)
     if ev is None:
         raise HTTPException(status_code=404, detail="Event not found")
+    ev_id = ev.id
+    before = await snapshot_entity(db, "event", ev_id)
     await db.delete(ev)
+    await db.flush()
+    change_id = await record_change(
+        db, "event", ev_id, "delete", auth.actor, auth.source, before, None
+    )
     await db.commit()
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+    return DeleteResponse(change_id=change_id)
 
 
 @v2_router.post(
     "/types",
     response_model=TypeResponse,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_admin)],
 )
 async def create_type(
     payload: TypeCreate,
+    auth: AuthContext = Depends(require_admin),  # noqa: B008
     db: AsyncSession = Depends(get_db),  # noqa: B008
 ) -> TypeResponse:
-    res: TypeResponse = await _create_entity(db, Type, payload, TypeResponse)
+    res: TypeResponse = await _create_entity(
+        db, Type, payload, TypeResponse, entity_type="type", auth=auth
+    )
     return res
 
 
 @v2_router.patch(
     "/types/{type_id}",
     response_model=TypeResponse,
-    dependencies=[Depends(require_admin)],
 )
 async def update_type(
     type_id: int,
     payload: TypeUpdate,
+    auth: AuthContext = Depends(require_admin),  # noqa: B008
     db: AsyncSession = Depends(get_db),  # noqa: B008
 ) -> TypeResponse:
     res: TypeResponse = await _patch_entity(
-        db, Type, type_id, payload, TypeResponse, "Type"
+        db, Type, type_id, payload, TypeResponse, "Type", entity_type="type", auth=auth
     )
     return res
 
 
 @v2_router.delete(
     "/types/{type_id}",
-    status_code=status.HTTP_204_NO_CONTENT,
-    dependencies=[Depends(require_admin)],
+    response_model=DeleteResponse,
+    status_code=status.HTTP_200_OK,
 )
 async def delete_type(
     type_id: int,
+    auth: AuthContext = Depends(require_admin),  # noqa: B008
     db: AsyncSession = Depends(get_db),  # noqa: B008
-) -> Response:
-    return await _delete_entity(db, Type, type_id, "Type")
+) -> DeleteResponse:
+    res = await _delete_entity(db, Type, type_id, "Type", entity_type="type", auth=auth)
+    assert isinstance(res, DeleteResponse)
+    return res
 
 
 @v2_router.post(
@@ -1010,7 +1175,9 @@ async def delete_syllable(
     syllable_id: int,
     db: AsyncSession = Depends(get_db),  # noqa: B008
 ) -> Response:
-    return await _delete_entity(db, Syllable, syllable_id, "Syllable")
+    res = await _delete_entity(db, Syllable, syllable_id, "Syllable")
+    assert isinstance(res, Response)
+    return res
 
 
 @v2_router.post(
@@ -1050,7 +1217,9 @@ async def delete_key(
     key_id: int,
     db: AsyncSession = Depends(get_db),  # noqa: B008
 ) -> Response:
-    return await _delete_entity(db, Key, key_id, "Key")
+    res = await _delete_entity(db, Key, key_id, "Key")
+    assert isinstance(res, Response)
+    return res
 
 
 @v2_router.get("/stats", response_model=StatsResponse, summary="Get database stats")
@@ -1098,3 +1267,42 @@ async def health_check(
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Database unavailable") from exc
     return HealthResponse(status="ok", database="ok")
+
+
+@v2_router.get(
+    "/changes",
+    response_model=list[ChangeLogItem],
+    summary="List change_log audit entries (and trash)",
+)
+async def get_changes(
+    limit: int = Query(default=50, ge=1, le=500),
+    entity_type: str | None = None,
+    action: str | None = None,
+    only_unreverted: bool = False,
+    _auth: AuthContext = Depends(require_editor),  # noqa: B008
+    db: AsyncSession = Depends(get_db),  # noqa: B008
+) -> list[ChangeLogItem]:
+    rows = await list_changes(
+        db=db,
+        limit=limit,
+        entity_type=entity_type,
+        action=action,
+        only_unreverted=only_unreverted,
+    )
+    return [ChangeLogItem.model_validate(r) for r in rows]
+
+
+@v2_router.post(
+    "/changes/{change_id}/restore",
+    response_model=RestoreResult,
+    summary="Restore a deleted or updated entity from change_log",
+)
+async def post_restore_change(
+    change_id: int,
+    auth: AuthContext = Depends(require_editor),  # noqa: B008
+    db: AsyncSession = Depends(get_db),  # noqa: B008
+) -> RestoreResult:
+    result = await restore_change(
+        db=db, change_id=change_id, actor=auth.actor, source=auth.source
+    )
+    return RestoreResult.model_validate(result)

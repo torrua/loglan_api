@@ -8,6 +8,7 @@ import json
 import os
 import time
 from collections.abc import Callable, Coroutine
+from dataclasses import dataclass
 from typing import Annotated, Any, Literal
 from urllib.parse import parse_qsl
 
@@ -26,6 +27,13 @@ Role = Literal["editor", "admin"]
 _ROLE_RANK: dict[Role, int] = {"editor": 1, "admin": 2}
 
 
+@dataclass(frozen=True)
+class AuthContext:
+    role: Role
+    actor: str
+    source: str
+
+
 def _parse_csv_set(env_name: str) -> set[str]:
     raw = os.getenv(env_name, "")
     return {item.strip() for item in raw.split(",") if item.strip()}
@@ -33,8 +41,8 @@ def _parse_csv_set(env_name: str) -> set[str]:
 
 def _verify_telegram_init_data(
     init_data: str, bot_token: str, max_age_seconds: int = 3600
-) -> int | None:
-    """Validate Telegram WebApp initData HMAC-SHA256, auth_date TTL, and return user_id."""
+) -> tuple[int, str | None] | None:
+    """Validate Telegram WebApp initData HMAC-SHA256, auth_date TTL, and return (user_id, username)."""
     parsed = dict(parse_qsl(init_data, keep_blank_values=True))
     received_hash = parsed.pop("hash", None)
     if not received_hash:
@@ -62,7 +70,10 @@ def _verify_telegram_init_data(
     try:
         user_obj = json.loads(user_raw)
         uid = user_obj.get("id")
-        return int(uid) if uid is not None else None
+        if uid is None:
+            return None
+        username = user_obj.get("username")
+        return int(uid), str(username).strip() if username else None
     except (ValueError, TypeError, json.JSONDecodeError):
         return None
 
@@ -79,7 +90,25 @@ def _resolve_token_role(provided: str) -> Role | None:
     return None
 
 
-def require_role(min_role: Role = "admin") -> Callable[..., Coroutine[Any, Any, Role]]:
+def _resolve_token_label(provided: str, fallback_role: Role) -> str:
+    raw = os.getenv("LOD_TOKEN_LABELS", "").strip()
+    if raw:
+        try:
+            labels = json.loads(raw)
+            if isinstance(labels, dict):
+                for token, label in labels.items():
+                    if isinstance(token, str) and hmac.compare_digest(provided, token):
+                        cleaned = str(label).strip()
+                        if cleaned:
+                            return cleaned
+        except json.JSONDecodeError:
+            pass
+    return fallback_role
+
+
+def require_role(
+    min_role: Role = "admin",
+) -> Callable[..., Coroutine[Any, Any, AuthContext]]:
     """FastAPI dependency enforcing at least `min_role` ('editor' or 'admin')."""
 
     async def _dependency(
@@ -91,7 +120,7 @@ def require_role(min_role: Role = "admin") -> Callable[..., Coroutine[Any, Any, 
             str | None, Security(telegram_init_data_scheme)
         ] = None,
         authorization: Annotated[str | None, Header(include_in_schema=False)] = None,
-    ) -> Role:
+    ) -> AuthContext:
         tma_raw: str | None = x_telegram_init_data
         if not tma_raw and authorization and authorization.lower().startswith("tma "):
             tma_raw = authorization[4:].strip()
@@ -111,11 +140,14 @@ def require_role(min_role: Role = "admin") -> Callable[..., Coroutine[Any, Any, 
                 )
             ttl_raw = os.getenv("TELEGRAM_INIT_DATA_TTL_SECONDS", "3600").strip()
             max_age = int(ttl_raw) if ttl_raw.isdigit() else 3600
-            uid = _verify_telegram_init_data(
+            tg_user = _verify_telegram_init_data(
                 tma_raw, bot_token, max_age_seconds=max_age
             )
             role: Role | None = None
-            if uid is not None:
+            actor = "api"
+            if tg_user is not None:
+                uid, username = tg_user
+                actor = f"tg:{username}" if username else f"tg:{uid}"
                 if uid in admin_ids:
                     role = "admin"
                 elif uid in editor_ids:
@@ -130,7 +162,7 @@ def require_role(min_role: Role = "admin") -> Callable[..., Coroutine[Any, Any, 
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail=f"Forbidden: requires '{min_role}' role",
                 )
-            return role
+            return AuthContext(role=role, actor=actor, source="web")
 
         has_tokens = bool(
             _parse_csv_set("LOD_API_TOKEN")
@@ -166,7 +198,8 @@ def require_role(min_role: Role = "admin") -> Callable[..., Coroutine[Any, Any, 
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=f"Forbidden: requires '{min_role}' role",
             )
-        return role
+        actor = _resolve_token_label(provided, role)
+        return AuthContext(role=role, actor=actor, source="api")
 
     return _dependency
 
