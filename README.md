@@ -1,6 +1,6 @@
 # Loglan API
 
-![pylint](https://img.shields.io/badge/PyLint-9.77-yellow?logo=python&logoColor=white)
+![pylint](https://img.shields.io/badge/PyLint-9.80-yellow?logo=python&logoColor=white)
 ![Bandit Status](https://img.shields.io/github/actions/workflow/status/torrua/loglan_api/bandit.yml?label=bandit)
 ![Black Status](https://img.shields.io/github/actions/workflow/status/torrua/loglan_api/black.yml?label=Black&labelColor=black)
 ![GitHub License](https://img.shields.io/github/license/torrua/loglan_api)
