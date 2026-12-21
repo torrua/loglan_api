@@ -162,20 +162,22 @@ async def insert_ignore_m2m(
 async def sync_pg_sequence(db: AsyncSession, table_name: str) -> None:
     if get_dialect_name(db) != "postgresql":
         return
+    allowed_tables = {t.name: t for t in ENTITY_TABLES.values()}
+    table = allowed_tables.get(table_name)
+    if table is None:
+        return
     seq_name = await db.scalar(
         text("SELECT pg_get_serial_sequence(:table_name, 'id')"),
         {"table_name": table_name},
     )
     if not seq_name:
         return
+    max_id = (
+        await db.scalar(select(func.max(table.c.id)))  # pylint: disable=not-callable
+    ) or 1
     await db.execute(
-        text(
-            "SELECT setval("
-            ":seq_name, "
-            f"COALESCE((SELECT MAX(id) FROM {table_name}), 1), "
-            "true)"
-        ),
-        {"seq_name": seq_name},
+        text("SELECT setval(:seq_name, :max_id, true)"),
+        {"seq_name": seq_name, "max_id": int(max_id)},
     )
 
 
