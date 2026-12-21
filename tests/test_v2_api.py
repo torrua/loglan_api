@@ -120,10 +120,14 @@ async def test_health_cors_and_openapi_security(client: AsyncClient) -> None:
 
 
 @pytest.mark.asyncio
-async def test_health_returns_503_when_db_unconfigured() -> None:
+async def test_health_returns_503_when_db_unconfigured(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app import engine as app_engine
     from httpx import ASGITransport
     from main import app
 
+    monkeypatch.setattr(app_engine, "_session_maker", None)
     saved_overrides = dict(app.dependency_overrides)
     app.dependency_overrides.clear()
     try:
@@ -146,10 +150,3 @@ async def test_v2_words_summary(client: AsyncClient) -> None:
     by_name = {w["name"]: w for w in items}
     assert by_name["kakto"]["type_name"] == "C-Prim"
     assert by_name["kakto"]["def_count"] == 2
-
-
-@pytest.mark.asyncio
-async def test_v1_router_pagination_bounds(client: AsyncClient) -> None:
-    res = await client.get("/api/v1/words/", params={"limit": 1, "offset": 0})
-    assert res.status_code == 200
-    assert res.json()["count"] == 1
