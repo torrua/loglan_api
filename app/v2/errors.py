@@ -80,8 +80,12 @@ def register_exception_handlers(app: FastAPI) -> None:
         ptype: str | None = None
         if exc.status_code == 401:
             ptype = "auth-required"
+        elif exc.status_code == 403 and "user-disabled" in detail.lower():
+            ptype = "user-disabled"
         elif exc.status_code == 403 and "token" in detail.lower():
             ptype = "auth-invalid"
+        elif exc.status_code == 409 and "cannot-demote-last-admin" in detail.lower():
+            ptype = "cannot-demote-last-admin"
         return problem_response(
             exc.status_code,
             detail,

@@ -354,6 +354,7 @@ async def _apply_create(  # pylint: disable=too-many-locals
         after=after_snap,
         op_id=op.op_id,
         client_created_at=op.created_at,
+        actor_user_id=auth.user_id,
     )
     return SyncOpResult(
         op_id=op.op_id,
@@ -437,6 +438,7 @@ async def _apply_update_delete_restore(  # pylint: disable=too-many-locals,too-m
             after=None,
             op_id=op.op_id,
             client_created_at=op.created_at,
+            actor_user_id=auth.user_id,
         )
         return SyncOpResult(
             op_id=op.op_id,
@@ -515,6 +517,7 @@ async def _apply_update_delete_restore(  # pylint: disable=too-many-locals,too-m
         after=after_snap,
         op_id=op.op_id,
         client_created_at=op.created_at,
+        actor_user_id=auth.user_id,
     )
     return SyncOpResult(
         op_id=op.op_id,

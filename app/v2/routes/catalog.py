@@ -440,7 +440,15 @@ async def update_event(
     await db.flush()
     after = await snapshot_entity(db, "event", ev.id)
     await record_change(
-        db, "event", ev.id, "update", auth.actor, auth.source, before, after
+        db,
+        "event",
+        ev.id,
+        "update",
+        auth.actor,
+        auth.source,
+        before,
+        after,
+        actor_user_id=auth.user_id,
     )
     await db.commit()
     await db.refresh(ev)
@@ -465,7 +473,15 @@ async def delete_event(
     await db.delete(ev)
     await db.flush()
     change_id = await record_change(
-        db, "event", ev_id, "delete", auth.actor, auth.source, before, None
+        db,
+        "event",
+        ev_id,
+        "delete",
+        auth.actor,
+        auth.source,
+        before,
+        None,
+        actor_user_id=auth.user_id,
     )
     await db.commit()
     return DeleteResponse(change_id=change_id)

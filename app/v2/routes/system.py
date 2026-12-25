@@ -107,6 +107,10 @@ async def post_restore_change(
     db: AsyncSession = Depends(get_db),  # noqa: B008
 ) -> RestoreResult:
     result = await restore_change(
-        db=db, change_id=change_id, actor=auth.actor, source=auth.source
+        db=db,
+        change_id=change_id,
+        actor=auth.actor,
+        source=auth.source,
+        actor_user_id=auth.user_id,
     )
     return RestoreResult.model_validate(result)

@@ -221,7 +221,15 @@ async def create_word(
     await db.flush()
     after = await snapshot_entity(db, "word", word.id)
     await record_change(
-        db, "word", word.id, "create", auth.actor, auth.source, None, after
+        db,
+        "word",
+        word.id,
+        "create",
+        auth.actor,
+        auth.source,
+        None,
+        after,
+        actor_user_id=auth.user_id,
     )
     await db.commit()
     await db.refresh(word)
@@ -247,7 +255,15 @@ async def update_word(
     await db.flush()
     after = await snapshot_entity(db, "word", word.id)
     await record_change(
-        db, "word", word.id, "update", auth.actor, auth.source, before, after
+        db,
+        "word",
+        word.id,
+        "update",
+        auth.actor,
+        auth.source,
+        before,
+        after,
+        actor_user_id=auth.user_id,
     )
     await db.commit()
     await db.refresh(word)
@@ -271,7 +287,15 @@ async def delete_word(
     await db.delete(word)
     await db.flush()
     change_id = await record_change(
-        db, "word", word_id, "delete", auth.actor, auth.source, before, None
+        db,
+        "word",
+        word_id,
+        "delete",
+        auth.actor,
+        auth.source,
+        before,
+        None,
+        actor_user_id=auth.user_id,
     )
     await db.commit()
     return DeleteResponse(change_id=change_id)
@@ -308,6 +332,7 @@ async def create_definition(
         auth.source,
         None,
         after,
+        actor_user_id=auth.user_id,
     )
     await db.commit()
     await db.refresh(definition)
@@ -344,6 +369,7 @@ async def update_definition(
         auth.source,
         before,
         after,
+        actor_user_id=auth.user_id,
     )
     await db.commit()
     await db.refresh(definition)
@@ -367,7 +393,15 @@ async def delete_definition(
     await db.delete(definition)
     await db.flush()
     change_id = await record_change(
-        db, "definition", def_id, "delete", auth.actor, auth.source, before, None
+        db,
+        "definition",
+        def_id,
+        "delete",
+        auth.actor,
+        auth.source,
+        before,
+        None,
+        actor_user_id=auth.user_id,
     )
     await db.commit()
     return DeleteResponse(change_id=change_id)
@@ -396,7 +430,15 @@ async def link_word_author(
         await db.flush()
         after = await snapshot_entity(db, "word", word_id)
         await record_change(
-            db, "word", word_id, "update", auth.actor, auth.source, before, after
+            db,
+            "word",
+            word_id,
+            "update",
+            auth.actor,
+            auth.source,
+            before,
+            after,
+            actor_user_id=auth.user_id,
         )
         await db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -423,7 +465,15 @@ async def unlink_word_author(
         await db.flush()
         after = await snapshot_entity(db, "word", word_id)
         await record_change(
-            db, "word", word_id, "update", auth.actor, auth.source, before, after
+            db,
+            "word",
+            word_id,
+            "update",
+            auth.actor,
+            auth.source,
+            before,
+            after,
+            actor_user_id=auth.user_id,
         )
         await db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -454,7 +504,15 @@ async def link_word_derivative(
         await db.flush()
         after = await snapshot_entity(db, "word", word_id)
         await record_change(
-            db, "word", word_id, "update", auth.actor, auth.source, before, after
+            db,
+            "word",
+            word_id,
+            "update",
+            auth.actor,
+            auth.source,
+            before,
+            after,
+            actor_user_id=auth.user_id,
         )
         await db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -481,7 +539,15 @@ async def unlink_word_derivative(
         await db.flush()
         after = await snapshot_entity(db, "word", word_id)
         await record_change(
-            db, "word", word_id, "update", auth.actor, auth.source, before, after
+            db,
+            "word",
+            word_id,
+            "update",
+            auth.actor,
+            auth.source,
+            before,
+            after,
+            actor_user_id=auth.user_id,
         )
         await db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

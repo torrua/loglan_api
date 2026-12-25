@@ -62,6 +62,11 @@ change_log_table = Table(
     Column("entity_id", Integer, nullable=False),
     Column("action", Text, nullable=False),
     Column("actor", Text, nullable=False),
+    Column(
+        "actor_user_id",
+        BigInteger().with_variant(Integer, "sqlite"),
+        nullable=True,
+    ),
     Column("source", Text, nullable=False),
     Column("created_at", Text, nullable=False),
     Column("client_created_at", Text, nullable=True),
@@ -298,6 +303,7 @@ async def record_change(  # pylint: disable=too-many-arguments,too-many-position
     after: dict[str, Any] | None,
     op_id: str | None = None,
     client_created_at: str | None = None,
+    actor_user_id: int | None = None,
 ) -> int:
     """Insert an append-only row into change_log inside the active transaction."""
     stmt = (
@@ -308,6 +314,7 @@ async def record_change(  # pylint: disable=too-many-arguments,too-many-position
             entity_id=entity_id,
             action=action,
             actor=actor,
+            actor_user_id=actor_user_id,
             source=source,
             created_at=now_iso(),
             client_created_at=client_created_at,
@@ -372,7 +379,11 @@ async def list_changes_page(  # pylint: disable=too-many-arguments,too-many-posi
 
 
 async def restore_change(  # pylint: disable=too-many-locals
-    db: AsyncSession, change_id: int, actor: str, source: str
+    db: AsyncSession,
+    change_id: int,
+    actor: str,
+    source: str,
+    actor_user_id: int | None = None,
 ) -> dict[str, Any]:
     """Revert a delete/update change_log entry atomically and append a restore record."""
     select_stmt = select(change_log_table).where(change_log_table.c.id == change_id)
@@ -469,6 +480,7 @@ async def restore_change(  # pylint: disable=too-many-locals
         source=source,
         before=current_before,
         after=after,
+        actor_user_id=actor_user_id,
     )
     upd_result = await db.execute(
         update(change_log_table)

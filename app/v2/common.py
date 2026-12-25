@@ -104,7 +104,15 @@ async def _create_entity(  # pylint: disable=too-many-arguments,too-many-positio
     if entity_type and auth is not None:
         after = await snapshot_entity(db, entity_type, obj.id)
         await record_change(
-            db, entity_type, obj.id, "create", auth.actor, auth.source, None, after
+            db,
+            entity_type,
+            obj.id,
+            "create",
+            auth.actor,
+            auth.source,
+            None,
+            after,
+            actor_user_id=auth.user_id,
         )
     await db.commit()
     await db.refresh(obj)
@@ -135,7 +143,15 @@ async def _patch_entity(  # pylint: disable=too-many-arguments,too-many-position
     if entity_type and auth is not None:
         after = await snapshot_entity(db, entity_type, obj.id)
         await record_change(
-            db, entity_type, obj.id, "update", auth.actor, auth.source, before, after
+            db,
+            entity_type,
+            obj.id,
+            "update",
+            auth.actor,
+            auth.source,
+            before,
+            after,
+            actor_user_id=auth.user_id,
         )
     await db.commit()
     await db.refresh(obj)
@@ -162,7 +178,15 @@ async def _delete_entity(  # pylint: disable=too-many-arguments,too-many-positio
     await db.flush()
     if entity_type and auth is not None:
         change_id = await record_change(
-            db, entity_type, item_id, "delete", auth.actor, auth.source, before, None
+            db,
+            entity_type,
+            item_id,
+            "delete",
+            auth.actor,
+            auth.source,
+            before,
+            None,
+            actor_user_id=auth.user_id,
         )
         await db.commit()
         return DeleteResponse(change_id=change_id)

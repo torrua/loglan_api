@@ -196,6 +196,7 @@ class ChangeLogItem(BaseModel):
     entity_id: int
     action: str
     actor: str
+    actor_user_id: int | None = None
     source: str
     created_at: str
     client_created_at: str | None = None
@@ -272,6 +273,66 @@ class RestoreResult(BaseModel):
 
 class DeleteResponse(BaseModel):
     change_id: int
+
+
+class MeResponse(BaseModel):
+    id: int
+    username: str
+    display_name: str
+    role: str
+    is_active: bool
+    permissions: list[str]
+    providers: list[str]
+    settings: dict[str, Any]
+    created_at: str | None = None
+    last_seen_at: str | None = None
+
+
+class MeUpdate(BaseModel):
+    display_name: str = Field(..., min_length=1, max_length=120)
+
+
+class UserAdminItem(BaseModel):
+    id: int
+    username: str
+    display_name: str
+    role: str
+    is_active: bool
+    providers: list[str]
+    created_at: str
+    last_seen_at: str | None = None
+
+
+class UserAdminCreate(BaseModel):
+    username: str = Field(..., min_length=1, max_length=64)
+    display_name: str = Field(..., min_length=1, max_length=120)
+    role: str = Field(default="viewer", pattern="^(viewer|editor|admin)$")
+    is_active: bool = True
+
+
+class UserAdminUpdate(BaseModel):
+    display_name: str | None = Field(default=None, min_length=1, max_length=120)
+    role: str | None = Field(default=None, pattern="^(viewer|editor|admin)$")
+    is_active: bool | None = None
+
+
+class ApiTokenItem(BaseModel):
+    id: int
+    token_prefix: str
+    label: str
+    expires_at: str | None = None
+    revoked_at: str | None = None
+    created_at: str
+    last_used_at: str | None = None
+
+
+class ApiTokenCreate(BaseModel):
+    label: str = Field(default="default", min_length=1, max_length=120)
+    expires_at: str | None = None
+
+
+class ApiTokenCreatedResponse(ApiTokenItem):
+    token: str
 
 
 class PaginatedResponse(BaseModel, Generic[T]):
