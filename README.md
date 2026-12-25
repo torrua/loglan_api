@@ -27,38 +27,62 @@ Async REST API for the Loglan Online Dictionary (LOD), built with **FastAPI**, *
 - `GET /api/v2/stats` — aggregated counts (`word_count`, `definition_count`, `event_count`, `type_count`, `author_count`, `affix_count`, `spelling_count`) + latest `settings`
 - `GET /api/v2/sync/status` — `latest_change_id`, `min_available_change_id`, `server_time`, `db_version`, `db_release`
 
+### Users, Profiles, Settings & Tokens (Isolated `USERS_DATABASE_URL`)
+
+- `GET /api/v2/me` — current user profile, `role`, computed `permissions`, `providers`, `settings` (returns synthetic `id: 0` profile for static env tokens)
+- `PATCH /api/v2/me` — update own `display_name`
+- `GET /api/v2/me/settings`, `PATCH /api/v2/me/settings` — key-value settings (shallow merge, `null` deletes key; allowlist: `theme`, `locale`, `prefs`, `readonly`, `sidebar_width`)
+- `GET /api/v2/users` (`admin`) — paginated user list with `q`, `role`, `is_active` filters
+- `POST /api/v2/users` (`admin`) — create user manually
+- `PATCH /api/v2/users/{user_id}` (`admin`) — update `display_name`, `role`, `is_active` (protects last active `admin` and prevents self-deactivation with `409 cannot-demote-last-admin`)
+- `GET /api/v2/users/{user_id}/tokens` (`admin`) — list tokens (never exposes `token_hash` or raw token)
+- `POST /api/v2/users/{user_id}/tokens` (`admin`) — issue a new `lod_...` token (SHA-256 stored; raw token returned once; validates ISO-8601 future `expires_at`)
+- `DELETE /api/v2/users/{user_id}/tokens/{token_id}` (`admin`) — idempotent revoke (`revoked_at` preserved)
+
 ### Audit Log, Undo & Two-Way Sync (Protected)
 
-- `GET /api/v2/changes` — unified `ChangeLogPage` envelope (`items`, `latest_change_id`, `min_available_change_id`, `has_more`) with `JSONB` `before` / `after` snapshots; supports `since_id`, `limit`, `entity_type`, `action`, `only_unreverted` (`410 Gone` + `X-Sync-Reset-Required: true` if cursor pruned)
+- `GET /api/v2/changes` — unified `ChangeLogPage` envelope (`items`, `latest_change_id`, `min_available_change_id`, `has_more`) with `JSONB` `before` / `after` snapshots and `actor_user_id`; supports `since_id`, `limit`, `entity_type`, `action`, `only_unreverted` (`410 Gone` + `X-Sync-Reset-Required: true` if cursor pruned)
 - `POST /api/v2/changes/{change_id}/restore` — transactional restore of `delete`/`update` entries with sequence sync and `reverted_by` tracking
 - `GET /api/v2/sync/pull` — incremental sync pull (`since_id`, `limit`)
 - `POST /api/v2/sync/push` — idempotent batch push (max `100` ops) with `op_id` dedup, dependency-ordered creates, `id_map` remapping, conflict detection (`conflict_fields`, `unique_constraint`), and per-op `SAVEPOINT` (rate-limited)
 
-### Write Endpoints (RBAC Protected)
+### Write Endpoints & RBAC Matrix
 
-- **`editor`**: `POST`/`PATCH` on `words`, `definitions`, `authors`, `keys`, and M2M links `POST /words/{id}/authors/{author_id}`, `POST /words/{id}/derivatives/{child_id}`
-- **`admin`**: `DELETE` on all writable entities/links + `POST`/`PATCH`/`DELETE` on `events`, `types`, `syllables`
+| Permission | `viewer` | `editor` | `admin` | Endpoints |
+| --- | :---: | :---: | :---: | --- |
+| `words:write` | — | ✓ | ✓ | `POST`/`PATCH` `words`, `definitions`, `POST /words/{id}/authors\|derivatives` |
+| `words:delete` | — | — | ✓ | `DELETE` `words`, `definitions`, `authors`, `keys`, M2M-unlink |
+| `authors:write` | — | ✓ | ✓ | `POST`/`PATCH` `authors`, `keys` |
+| `meta:write` | — | — | ✓ | `POST`/`PATCH`/`DELETE` `events`, `types`, `syllables` |
+| `changes:read` | — | ✓ | ✓ | `GET /api/v2/changes`, `GET /api/v2/sync/pull` |
+| `changes:restore` | — | ✓ | ✓ | `POST /api/v2/changes/{id}/restore` |
+| `sync:push` | — | ✓ | ✓ | `POST /api/v2/sync/push` |
+| `users:manage` | — | — | ✓ | `/api/v2/users*`, `/api/v2/users/{id}/tokens*` |
+
 - `DELETE` on `words`, `definitions`, `events`, `types`, `authors` returns `200 OK` with `{"change_id": <int>}`.
 - M2M link/unlink endpoints log `action="update"` on the parent `word` and return `204 No Content`.
 
 ### Errors, Tracing & Rate Limiting
 
 - **RFC 9457 Problem Details** (`application/problem+json`): `{ type, title, status, detail, instance, request_id }` (keeps `detail` for backward compatibility).
-- **`X-Request-ID`**: generated or echoed on every response with structured JSON access logs (`exposed` via CORS).
-- **Rate limiting**: sliding-window per IP on `GET /api/v2/search` and `POST /api/v2/sync/push` returning `429` (`type: "rate-limited"`) + `Retry-After` (`exposed` via CORS). `/api/v2/words` and `/api/v2/definitions` are not throttled so bulk HTML exports stay fast.
+- Error types include `auth-required`, `auth-invalid`, `user-disabled`, `forbidden`, `not-found`, `conflict`, `cannot-demote-last-admin`, `sync-reset-required`, `validation-error`, `rate-limited`.
+- **`X-Request-ID`**: generated or echoed on every response with structured JSON access logs (exposed via CORS).
+- **Rate limiting**: sliding-window per IP on `GET /api/v2/search` and `POST /api/v2/sync/push` returning `429` (`type: "rate-limited"`) + `Retry-After` (exposed via CORS).
 
 ### Authentication
 
-- `Authorization: Bearer <token>` or `X-API-Key: <token>`
-- Telegram Mini App `initData` via `X-Telegram-Init-Data` or `Authorization: tma <initData>` (HMAC-SHA256 + `auth_date` TTL)
-- `actor` in `change_log` is always derived server-side (`LOD_TOKEN_LABELS` or role name, or `tg:<username>`).
+- `Authorization: Bearer <token>` or `X-API-Key: <token>` (checked against SHA-256 `api_tokens` in `USERS_DATABASE_URL`, with fallback to static env tokens)
+- Telegram Mini App `initData` via `X-Telegram-Init-Data` or `Authorization: tma <initData>` (HMAC-SHA256 + TTL; auto-provisions `users` + `user_identities` when `USERS_DATABASE_URL` is set)
+- `change_log.actor` and `change_log.actor_user_id` are always derived server-side from `AuthContext`.
 
 ## Environment Variables
 
-- `LOD_DATABASE_URL_ASYNC` — async SQLAlchemy connection string (e.g. `postgresql+asyncpg://...`)
-- `LOD_ADMIN_TOKENS` / `LOD_API_TOKEN` — comma-separated admin tokens
-- `LOD_EDITOR_TOKENS` — comma-separated editor tokens
-- `LOD_TOKEN_LABELS` — optional JSON map `{"token": "label"}` for server-side `change_log.actor`
+- `LOD_DATABASE_URL_ASYNC` — async SQLAlchemy URL for dictionary (`loglan_core`) and `change_log`
+- `USERS_DATABASE_URL` — async SQLAlchemy URL for isolated users DB (`lod_users`: `users`, `user_identities`, `api_tokens`, `user_settings`)
+- `DEFAULT_USER_ROLE` — role for newly auto-provisioned Telegram users (default `viewer`)
+- `LOD_ADMIN_TOKENS` / `LOD_API_TOKEN` — comma-separated static admin tokens (transition fallback)
+- `LOD_EDITOR_TOKENS` — comma-separated static editor tokens (transition fallback)
+- `LOD_TOKEN_LABELS` — optional JSON map `{"token": "label"}` for static token `change_log.actor`
 - `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ADMIN_IDS`, `TELEGRAM_EDITOR_IDS`, `TELEGRAM_INIT_DATA_TTL_SECONDS` (default `3600`)
 - `LOD_CORS_ORIGINS` — comma-separated CORS origins (default `*`)
 - `LOD_RATE_LIMIT_SEARCH` (default `60`), `LOD_RATE_LIMIT_SYNC_PUSH` (default `30`), `LOD_RATE_LIMIT_WINDOW_SECONDS` (default `60`)
@@ -66,10 +90,11 @@ Async REST API for the Loglan Online Dictionary (LOD), built with **FastAPI**, *
 ## Database Migrations
 
 ```bash
-alembic upgrade head
+alembic upgrade head                       # LOD_DATABASE_URL_ASYNC (audit_metadata only)
+alembic -c alembic_users.ini upgrade head  # USERS_DATABASE_URL (users_metadata)
 ```
 
-Alembic manages only service tables (`audit_metadata` / `change_log`) and never alters canonical `torrua/loglan_core` tables. Docker runs `alembic upgrade head && uvicorn ...` automatically on startup.
+Alembic never alters canonical `torrua/loglan_core` tables. Docker runs both migrations automatically before starting `uvicorn` (skipping `alembic_users.ini` when `USERS_DATABASE_URL` is unset).
 
 ## Local Run & Checks
 
@@ -78,6 +103,6 @@ uvicorn main:app --host 127.0.0.1 --port 8000 --reload
 python -m pytest -q
 python -m mypy app
 python -m pylint app
-python -m black --check app alembic tests main.py
+python -m black --check app alembic alembic_users tests main.py
 python -m bandit -r app -ll
 ```

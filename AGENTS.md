@@ -12,6 +12,7 @@ Instructions for AI coding agents working in `loglan_api`.
 - **Run locally**:
   ```powershell
   $env:LOD_DATABASE_URL_ASYNC="postgresql+asyncpg://..."
+  $env:USERS_DATABASE_URL="postgresql+asyncpg://.../lod_users"
   .venv\Scripts\python.exe main.py
   ```
 - **Tests (Pytest)**:
@@ -21,28 +22,34 @@ Instructions for AI coding agents working in `loglan_api`.
   ```
 - **Lint (Pylint)**: `.venv\Scripts\python.exe -m pylint app` (target: `10.00/10`)
 - **Type check (Mypy)**: `.venv\Scripts\python.exe -m mypy app` (`strict = true`)
-- **Format (Black)**: `.venv\Scripts\python.exe -m black app alembic tests main.py`
-- **Security (Bandit)**: `bandit -r app -ll` (runs in CI)
-- **Migrations (Alembic)**: `alembic upgrade head` (manages only `audit_metadata`, never `loglan_core` tables)
+- **Format (Black)**: `.venv\Scripts\python.exe -m black app alembic alembic_users tests main.py`
+- **Security (Bandit)**: `.venv\Scripts\python.exe -m bandit -r app -ll` (runs in CI)
+- **Migrations (Alembic)**:
+  - `alembic upgrade head` (manages only `audit_metadata` in `LOD_DATABASE_URL_ASYNC`, never `loglan_core` tables)
+  - `alembic -c alembic_users.ini upgrade head` (manages `users_metadata` in `USERS_DATABASE_URL`)
 
 ## Key Files
 
 - `main.py` — FastAPI app entrypoint, middleware (`CORSMiddleware`, `RequestIDMiddleware`, `RateLimitMiddleware`), RFC 9457 exception handlers, mounts `v2_router` and `sync_router`.
-- `app/engine.py` — Async SQLAlchemy engine/session setup (`get_db`).
-- `app/models.py` — Pydantic request/response schemas (incl. `ChangeLogPage`, `SyncPushRequest`, `SyncPushResponse`, `StatsResponse`).
-- `app/v2/auth.py` — RBAC (`editor`/`admin`), Bearer/API-Key/Telegram `initData` auth, returns `AuthContext(role, actor, source)`.
-- `app/v2/audit.py` — `change_log` (`JSONB` `before`/`after`, `op_id NOT NULL UNIQUE`, `client_created_at`), snapshots, transactional `restore_change()`.
+- `app/engine.py` — Async SQLAlchemy engine/session setup for dictionary + `change_log` (`get_db`).
+- `app/users_engine.py` — Async SQLAlchemy engine/session setup for isolated users DB (`get_optional_users_db`, `get_users_db`).
+- `app/models.py` — Pydantic request/response schemas (incl. `ChangeLogPage`, `SyncPushRequest`, `SyncPushResponse`, `StatsResponse`, `MeResponse`, `UserAdminItem`, `ApiTokenItem`).
+- `app/v2/auth.py` — RBAC (`viewer`/`editor`/`admin`), Telegram `initData` (with DB auto-provisioning), SHA-256 DB `api_tokens` + env token fallback, returns `AuthContext(role, actor, source, user_id, username)`.
+- `app/v2/users.py` — `users_metadata` (`users`, `user_identities`, `api_tokens`, `user_settings`), `permissions` matrix, throttling, settings validation.
+- `app/v2/audit.py` — `change_log` (`JSONB` `before`/`after`, `op_id NOT NULL UNIQUE`, `actor_user_id`, `client_created_at`), snapshots, transactional `restore_change()`.
 - `app/v2/sync.py` — Two-way sync routes (`/api/v2/sync/status`, `/pull`, `/push`).
 - `app/v2/errors.py` — RFC 9457 Problem Details helpers and exception handlers.
 - `app/v2/middleware.py` — `RequestIDMiddleware` (JSON access logs) and `RateLimitMiddleware`.
 - `app/v2/common.py` — Shared pagination, entity CRUD, and key-sync helpers.
-- `app/v2/router.py` — Thin aggregator mounting `app/v2/routes/{words,catalog,system}.py`.
-- `alembic/` — Migrations (`001_create_change_log`, `002_upgrade_change_log_for_sync`).
+- `app/v2/router.py` — Thin aggregator mounting `app/v2/routes/{me,users,words,catalog,system}.py`.
+- `alembic/` — Audit migrations (`001_create_change_log`, `002_upgrade_change_log_for_sync`, `003_add_change_log_actor_user_id`).
+- `alembic_users/` — Users DB migrations (`001_create_users_tables`).
 
 ## Conventions & Constraints
 
-- Keep `pylint` at `10.00/10`, `mypy app` at 0 errors, `pytest` green, and format with `black`.
+- Keep `pylint` at `10.00/10`, `mypy app` at 0 errors, `pytest` green, `bandit -r app -ll` clean, and format with `black`.
 - Do not modify canonical `torrua/loglan_core` table schemas in Alembic migrations.
-- Always derive `change_log.actor` server-side from `AuthContext`.
+- Always derive `change_log.actor` and `change_log.actor_user_id` server-side from `AuthContext`.
+- Never expose `api_tokens.token_hash` or return raw tokens after creation.
 - Do not commit `.env` or `.idea/` changes.
 - CORS `expose_headers` must include `X-Sync-Reset-Required`, `X-Request-ID`, and `Retry-After`.
