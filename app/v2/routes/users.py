@@ -27,6 +27,7 @@ from app.v2.users import (
     api_tokens_table,
     get_user_by_id,
     get_user_providers,
+    get_users_providers_batch,
     hash_token,
     now_iso,
     users_table,
@@ -104,11 +105,14 @@ async def list_users(
 ) -> PaginatedResponse[UserAdminItem]:
     conditions: list[Any] = []
     if q and q.strip():
-        pattern = f"%{q.strip()}%"
+        escaped = (
+            q.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        )
+        pattern = f"%{escaped}%"
         conditions.append(
             or_(
-                users_table.c.username.ilike(pattern),
-                users_table.c.display_name.ilike(pattern),
+                users_table.c.username.ilike(pattern, escape="\\"),
+                users_table.c.display_name.ilike(pattern, escape="\\"),
             )
         )
     if role is not None:
@@ -124,11 +128,22 @@ async def list_users(
 
     total = int((await users_db.scalar(count_stmt)) or 0)
     rows = (await users_db.execute(list_stmt.limit(limit).offset(offset))).all()
+    row_dicts = [dict(r._mapping) for r in rows]  # pylint: disable=protected-access
+    providers_map = await get_users_providers_batch(
+        users_db, [int(d["id"]) for d in row_dicts]
+    )
     items = [
-        await _to_admin_item(
-            users_db, dict(r._mapping)  # pylint: disable=protected-access
+        UserAdminItem(
+            id=int(d["id"]),
+            username=str(d["username"]),
+            display_name=str(d["display_name"]),
+            role=str(d["role"]),
+            is_active=bool(d["is_active"]),
+            providers=providers_map.get(int(d["id"]), []),
+            created_at=str(d["created_at"]),
+            last_seen_at=d.get("last_seen_at"),
         )
-        for r in rows
+        for d in row_dicts
     ]
     return PaginatedResponse(
         total=total,

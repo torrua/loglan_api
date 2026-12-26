@@ -18,16 +18,23 @@ from app.v2.errors import problem_response
 
 logger = logging.getLogger("loglan_api.access")
 
+_MAX_RATE_LIMIT_KEYS = 10_000
+_SWEEP_INTERVAL_SECONDS = 60.0
+_NO_STORE_PREFIXES = ("/api/v2/me", "/api/v2/users")
+
 
 def _client_ip(request: Request) -> str:
+    """Extract client IP safely; behind a single trusted proxy use the right-most XFF hop."""
     forwarded = request.headers.get("X-Forwarded-For")
     if forwarded:
-        return forwarded.split(",")[0].strip()
+        parts = [p.strip() for p in forwarded.split(",") if p.strip()]
+        if parts:
+            return parts[-1]
     return request.client.host if request.client else "unknown"
 
 
 class RequestIDMiddleware(BaseHTTPMiddleware):
-    """Attach X-Request-ID to every request/response and emit a structured JSON log."""
+    """Attach X-Request-ID, security headers, and emit a structured JSON access log."""
 
     async def dispatch(
         self, request: Request, call_next: RequestResponseEndpoint
@@ -40,6 +47,12 @@ class RequestIDMiddleware(BaseHTTPMiddleware):
         response = await call_next(request)
         duration_ms = round((time.perf_counter() - started) * 1000, 2)
         response.headers["X-Request-ID"] = request_id
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault(
+            "Referrer-Policy", "strict-origin-when-cross-origin"
+        )
+        if request.url.path.startswith(_NO_STORE_PREFIXES):
+            response.headers.setdefault("Cache-Control", "no-store")
 
         log_record: dict[str, Any] = {
             "ts": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -56,14 +69,33 @@ class RequestIDMiddleware(BaseHTTPMiddleware):
 
 
 class RateLimitMiddleware(BaseHTTPMiddleware):
-    """Simple in-memory sliding-window rate limiter for heavy endpoints (/search, /sync/push)."""
+    """Bounded in-memory sliding-window rate limiter for /search and /sync/push."""
 
     def __init__(self, app: Any) -> None:
         super().__init__(app)
         self._hits: dict[str, deque[float]] = defaultdict(deque)
+        self._last_sweep: float = time.monotonic()
 
     def reset(self) -> None:
         self._hits.clear()
+        self._last_sweep = time.monotonic()
+
+    def _sweep_stale(self, now: float, window: int) -> None:
+        if (
+            now - self._last_sweep < _SWEEP_INTERVAL_SECONDS
+            and len(self._hits) < _MAX_RATE_LIMIT_KEYS
+        ):
+            return
+        cutoff = now - window
+        stale_keys = [k for k, dq in self._hits.items() if not dq or dq[-1] <= cutoff]
+        for k in stale_keys:
+            del self._hits[k]
+        if len(self._hits) >= _MAX_RATE_LIMIT_KEYS:
+            # Drop oldest entries if still over bound under spoofed flood
+            overflow = len(self._hits) - _MAX_RATE_LIMIT_KEYS + 1
+            for k in list(self._hits.keys())[:overflow]:
+                del self._hits[k]
+        self._last_sweep = now
 
     def _rule_for_path(self, method: str, path: str) -> tuple[str, int, int] | None:
         window = max(1, int(os.getenv("LOD_RATE_LIMIT_WINDOW_SECONDS", "60")))
@@ -83,8 +115,10 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             return await call_next(request)
 
         bucket_name, limit, window = rule
-        key = f"{bucket_name}:{_client_ip(request)}"
         now = time.monotonic()
+        self._sweep_stale(now, window)
+
+        key = f"{bucket_name}:{_client_ip(request)}"
         cutoff = now - window
         bucket = self._hits[key]
         while bucket and bucket[0] <= cutoff:

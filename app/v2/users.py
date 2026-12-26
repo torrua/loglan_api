@@ -341,27 +341,40 @@ async def resolve_api_token_user(
 
 
 async def get_user_providers(db: AsyncSession, user_id: int) -> list[str]:
-    providers: list[str] = []
+    batch = await get_users_providers_batch(db, [user_id])
+    return batch.get(user_id, [])
+
+
+async def get_users_providers_batch(
+    db: AsyncSession, user_ids: list[int]
+) -> dict[int, list[str]]:
+    """Fetch providers for many users in 2 queries (eliminates N+1 in list_users)."""
+    result: dict[int, list[str]] = {uid: [] for uid in user_ids}
+    if not user_ids:
+        return result
     id_rows = (
         await db.execute(
-            select(user_identities_table.c.provider)
-            .where(user_identities_table.c.user_id == user_id)
+            select(user_identities_table.c.user_id, user_identities_table.c.provider)
+            .where(user_identities_table.c.user_id.in_(user_ids))
             .distinct()
         )
     ).all()
-    for r in id_rows:
-        providers.append(str(r[0]))
-    has_token = await db.scalar(
-        select(api_tokens_table.c.id)
-        .where(
-            api_tokens_table.c.user_id == user_id,
-            api_tokens_table.c.revoked_at.is_(None),
+    for row in id_rows:
+        uid = int(row[0])
+        result[uid].append(str(row[1]))
+    tok_rows = (
+        await db.execute(
+            select(api_tokens_table.c.user_id)
+            .where(
+                api_tokens_table.c.user_id.in_(user_ids),
+                api_tokens_table.c.revoked_at.is_(None),
+            )
+            .distinct()
         )
-        .limit(1)
-    )
-    if has_token is not None:
-        providers.append("api_token")
-    return providers
+    ).all()
+    for row in tok_rows:
+        result[int(row[0])].append("api_token")
+    return result
 
 
 async def get_user_settings(db: AsyncSession, user_id: int) -> dict[str, Any]:

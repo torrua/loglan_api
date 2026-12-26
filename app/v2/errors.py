@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from fastapi import FastAPI, Request, status
@@ -10,6 +11,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import IntegrityError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+logger = logging.getLogger("loglan_api.errors")
 PROBLEM_CONTENT_TYPE = "application/problem+json"
 
 _STATUS_META: dict[int, tuple[str, str]] = {
@@ -122,12 +124,20 @@ def register_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(Exception)
     async def unhandled_exception_handler(
-        request: Request, _exc: Exception
+        request: Request, exc: Exception
     ) -> JSONResponse:
+        rid = _get_request_id(request)
+        logger.exception(
+            "Unhandled exception [request_id=%s] %s %s: %s",
+            rid,
+            request.method,
+            request.url.path,
+            exc,
+        )
         return problem_response(
             status.HTTP_500_INTERNAL_SERVER_ERROR,
             "Internal server error",
             problem_type="internal-error",
             instance=request.url.path,
-            request_id=_get_request_id(request),
+            request_id=rid,
         )
