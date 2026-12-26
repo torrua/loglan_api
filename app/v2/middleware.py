@@ -105,6 +105,9 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         if method == "POST" and path.rstrip("/") == "/api/v2/sync/push":
             limit = int(os.getenv("LOD_RATE_LIMIT_SYNC_PUSH", "30"))
             return ("sync_push", limit, window) if limit > 0 else None
+        if method == "GET" and path.rstrip("/") == "/api/v2/export/db":
+            limit = int(os.getenv("LOD_RATE_LIMIT_EXPORT_DB", "4"))
+            return ("export_db", limit, window) if limit > 0 else None
         return None
 
     async def dispatch(

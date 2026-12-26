@@ -17,7 +17,7 @@ from loglan_core import (
     Word,
     t_connect_authors,
 )
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.engine import get_db
@@ -52,6 +52,8 @@ from app.v2.common import (
     _paginate,
     _patch_entity,
     _resolve_event,
+    build_keyword_like_pattern,
+    normalize_grammar,
     normalize_language,
     normalized_def_language_expr,
     require_admin,
@@ -199,7 +201,7 @@ async def list_languages(
 
 @router.get("/search", response_model=PaginatedResponse[SearchHit])
 async def search_definitions(
-    query: str = Query(..., min_length=1),
+    query: str = Query(..., min_length=1, max_length=128),
     language: list[str] | None = Query(default=None),
     use_keywords: bool = True,
     use_like: bool = False,
@@ -207,7 +209,6 @@ async def search_definitions(
     offset: int = Query(default=0, ge=0, le=5000),
     db: AsyncSession = Depends(get_db),  # noqa: B008
 ) -> PaginatedResponse[SearchHit]:
-    results_map: dict[int, SearchHit] = {}
     q_clean = query.strip()
     if not q_clean:
         return PaginatedResponse(total=0, count=0, limit=limit, offset=offset, data=[])
@@ -216,70 +217,168 @@ async def search_definitions(
         {normalize_language(item) for item in (language or []) if item and item.strip()}
     )
     norm_lang_expr = normalized_def_language_expr()
-    fetch_cap = offset + limit
+
+    page: list[SearchHit] = []
+    seen_word_ids: set[int] = set()
+    total_count = 0
 
     if use_keywords:
-        key_stmt = (
-            select(Definition, Word, Type, Key.word.label("matched_key"))
+        if not q_clean.replace("*", "").replace("?", "").strip():
+            return PaginatedResponse(
+                total=0, count=0, limit=limit, offset=offset, data=[]
+            )
+        q_low, like_pat, prefix_pat = build_keyword_like_pattern(q_clean)
+        key_low = func.lower(Key.word)
+        rank_expr = case(
+            (key_low == q_low, 0),
+            (key_low.like(prefix_pat, escape="\\"), 1),
+            else_=2,
+        )
+        exact_key_expr = case((key_low == q_low, Key.word), else_=None)
+
+        def_matches_stmt = (
+            select(
+                Word.id.label("word_id"),
+                Word.name.label("word_name"),
+                Definition.id.label("def_id"),
+                Definition.position.label("position"),
+                func.min(rank_expr).label("match_rank"),
+                func.coalesce(func.min(exact_key_expr), func.min(Key.word)).label(
+                    "matched_key"
+                ),
+            )
             .join(Word, Definition.word_id == Word.id)
-            .outerjoin(Type, Word.type_id == Type.id)
             .join(Definition.keys)
-            .where(Key.by_word(f"{q_clean}*"))
-            .order_by(Word.name, Definition.position, Definition.id)
-            .limit(fetch_cap * 3)
+            .where(key_low.like(like_pat, escape="\\"))
+            .group_by(Word.id, Word.name, Definition.id, Definition.position)
         )
         if norm_langs:
-            key_stmt = key_stmt.where(norm_lang_expr.in_(norm_langs))
-        key_rows: Any = (await db.execute(key_stmt)).all()
-        for d, w, t, matched_k in key_rows:
-            if w.id in results_map:
-                results_map[w.id].match_count += 1
-                continue
-            results_map[w.id] = SearchHit(
-                word_id=w.id,
-                word_name=w.name,
-                type_name=t.type_ if t else None,
-                grammar=d.grammar or None,
-                language=normalize_language(d.language),
-                snippet=f"«{matched_k}»: {d.body}",
-                match_count=1,
-            )
-            if len(results_map) >= fetch_cap:
-                break
+            def_matches_stmt = def_matches_stmt.where(norm_lang_expr.in_(norm_langs))
+        def_matches = def_matches_stmt.cte("def_matches")
 
-    if use_like and len(results_map) < fetch_cap:
+        word_stats = (
+            select(
+                def_matches.c.word_id,
+                func.count().label("match_count"),  # pylint: disable=not-callable
+            )
+            .group_by(def_matches.c.word_id)
+            .cte("word_stats")
+        )
+
+        ranked = select(
+            def_matches.c.word_id,
+            def_matches.c.word_name,
+            def_matches.c.def_id,
+            def_matches.c.match_rank,
+            def_matches.c.matched_key,
+            func.row_number()
+            .over(
+                partition_by=def_matches.c.word_id,
+                order_by=(
+                    def_matches.c.match_rank,
+                    def_matches.c.word_name,
+                    def_matches.c.position,
+                    def_matches.c.def_id,
+                ),
+            )
+            .label("rn"),
+        ).cte("ranked")
+
+        total_count = int(
+            (
+                await db.scalar(
+                    select(func.count())
+                    .select_from(ranked)  # pylint: disable=not-callable
+                    .where(ranked.c.rn == 1)
+                )
+            )
+            or 0
+        )
+
+        kw_query = (
+            select(
+                Definition,
+                Word,
+                Type,
+                ranked.c.matched_key,
+                word_stats.c.match_count,
+            )
+            .select_from(ranked)
+            .join(word_stats, word_stats.c.word_id == ranked.c.word_id)
+            .join(Definition, Definition.id == ranked.c.def_id)
+            .join(Word, Word.id == ranked.c.word_id)
+            .outerjoin(Type, Word.type_id == Type.id)
+            .where(ranked.c.rn == 1)
+            .order_by(ranked.c.match_rank, ranked.c.word_name, ranked.c.word_id)
+            .limit(limit)
+            .offset(offset)
+        )
+        kw_rows: Any = (await db.execute(kw_query)).all()
+        for d, w, t, matched_k, match_cnt in kw_rows:
+            seen_word_ids.add(w.id)
+            page.append(
+                SearchHit(
+                    word_id=w.id,
+                    word_name=w.name,
+                    type_name=t.type_ if t else None,
+                    grammar=normalize_grammar(d.grammar),
+                    language=normalize_language(d.language),
+                    snippet=f"«{matched_k}»: {d.body}",
+                    match_count=int(match_cnt),
+                )
+            )
+
+    if use_like and len(page) < limit:
+        remaining_limit = limit - len(page)
+        like_offset = max(0, offset - total_count) if use_keywords else offset
         body_stmt = (
             select(Definition, Word, Type)
             .join(Word, Definition.word_id == Word.id)
             .outerjoin(Type, Word.type_id == Type.id)
             .where(Definition.search(q_clean))
             .order_by(Word.name, Definition.position, Definition.id)
-            .limit((fetch_cap - len(results_map)) * 3)
+            .limit((remaining_limit + like_offset) * 3)
         )
         if norm_langs:
             body_stmt = body_stmt.where(norm_lang_expr.in_(norm_langs))
+        if use_keywords and total_count > 0:
+            # Exclude words already matched via keywords
+            q_low, like_pat, _ = build_keyword_like_pattern(q_clean)
+            kw_word_ids_subq = (
+                select(Definition.word_id)
+                .join(Definition.keys)
+                .where(func.lower(Key.word).like(like_pat, escape="\\"))
+            )
+            if norm_langs:
+                kw_word_ids_subq = kw_word_ids_subq.where(
+                    norm_lang_expr.in_(norm_langs)
+                )
+            body_stmt = body_stmt.where(Word.id.notin_(kw_word_ids_subq))
+
         pat = re.compile(re.escape(q_clean), re.IGNORECASE)
+        body_map: dict[int, SearchHit] = {}
         body_rows: Any = (await db.execute(body_stmt)).all()
         for d, w, t in body_rows:
-            if w.id in results_map:
-                results_map[w.id].match_count += 1
+            if w.id in seen_word_ids:
                 continue
-            results_map[w.id] = SearchHit(
+            if w.id in body_map:
+                body_map[w.id].match_count += 1
+                continue
+            body_map[w.id] = SearchHit(
                 word_id=w.id,
                 word_name=w.name,
                 type_name=t.type_ if t else None,
-                grammar=d.grammar or None,
+                grammar=normalize_grammar(d.grammar),
                 language=normalize_language(d.language),
                 snippet=pat.sub(lambda m: f"«{m.group(0)}»", d.body),
                 match_count=1,
             )
-            if len(results_map) >= fetch_cap:
-                break
+        body_hits = list(body_map.values())
+        total_count += len(body_hits)
+        page.extend(body_hits[like_offset : like_offset + remaining_limit])
 
-    hits = list(results_map.values())
-    page = hits[offset : offset + limit]
     return PaginatedResponse(
-        total=len(hits),
+        total=total_count,
         count=len(page),
         limit=limit,
         offset=offset,

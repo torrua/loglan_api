@@ -55,7 +55,17 @@ app.add_middleware(
     allow_credentials="*" not in _cors_origins,
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["X-Sync-Reset-Required", "X-Request-ID", "Retry-After"],
+    expose_headers=[
+        "X-Sync-Reset-Required",
+        "X-Request-ID",
+        "Retry-After",
+        "X-LOD-Latest-Change-Id",
+        "X-LOD-DB-Version",
+        "X-LOD-DB-Release",
+        "X-LOD-Generated-At",
+        "ETag",
+        "Content-Disposition",
+    ],
 )
 register_exception_handlers(app)
 

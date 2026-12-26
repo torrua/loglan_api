@@ -29,6 +29,45 @@ def normalized_def_language_expr() -> Any:
     )
 
 
+def normalize_grammar(raw: str | None) -> str | None:
+    """Strip outer balanced parentheses from Definition.grammar (e.g. '(2n)' -> '2n')."""
+    cleaned = (raw or "").strip()
+    if not cleaned:
+        return None
+    if cleaned.startswith("(") and cleaned.endswith(")"):
+        depth = 0
+        wraps_all = True
+        for idx, ch in enumerate(cleaned):
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0 and idx < len(cleaned) - 1:
+                    wraps_all = False
+                    break
+        if wraps_all and depth == 0:
+            inner = cleaned[1:-1].strip()
+            return inner or None
+    return cleaned
+
+
+def build_keyword_like_pattern(query: str) -> tuple[str, str, str]:
+    """Build (q_low, like_pat, prefix_pat) for wildcard-aware SQL LIKE matching.
+
+    Escapes '\\', '%', '_' literally, converts '*' -> '%' and '?' -> '_'.
+    When no wildcard is present, appends '%' for prefix matching.
+    """
+    q_low = query.strip().lower()
+    escaped = q_low.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    prefix_pat = f"{escaped}%"
+    has_wildcard = "*" in escaped or "?" in escaped
+    if has_wildcard:
+        like_pat = escaped.replace("*", "%").replace("?", "_")
+    else:
+        like_pat = prefix_pat
+    return q_low, like_pat, prefix_pat
+
+
 async def _paginate(
     db: AsyncSession,
     model: type[Any],

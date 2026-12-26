@@ -38,6 +38,7 @@ Instructions for AI coding agents working in `loglan_api`.
 - `app/v2/users.py` — `users_metadata` (`users`, `user_identities`, `api_tokens`, `user_settings`), `permissions` matrix, throttling, settings validation.
 - `app/v2/audit.py` — `change_log` (`JSONB` `before`/`after`, `op_id NOT NULL UNIQUE`, `actor_user_id`, `client_created_at`), snapshots, transactional `restore_change()`.
 - `app/v2/sync.py` — Two-way sync routes (`/api/v2/sync/status`, `/pull`, `/push`).
+- `app/v2/export_db.py` — Consistent SQLite `export.db` builder (`loglan_core` metadata, `REPEATABLE READ`, `ETag`/LRU cache).
 - `app/v2/errors.py` — RFC 9457 Problem Details helpers and exception handlers.
 - `app/v2/middleware.py` — `RequestIDMiddleware` (JSON access logs) and `RateLimitMiddleware`.
 - `app/v2/common.py` — Shared pagination, entity CRUD, and key-sync helpers.
@@ -52,4 +53,4 @@ Instructions for AI coding agents working in `loglan_api`.
 - Always derive `change_log.actor` and `change_log.actor_user_id` server-side from `AuthContext`.
 - Never expose `api_tokens.token_hash` or return raw tokens after creation.
 - Do not commit `.env` or `.idea/` changes.
-- CORS `expose_headers` must include `X-Sync-Reset-Required`, `X-Request-ID`, and `Retry-After`.
+- CORS `expose_headers` must include `X-Sync-Reset-Required`, `X-Request-ID`, `Retry-After`, `X-LOD-Latest-Change-Id`, `X-LOD-DB-Version`, `X-LOD-DB-Release`, `X-LOD-Generated-At`, `ETag`, and `Content-Disposition`.

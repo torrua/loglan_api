@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from fastapi.responses import FileResponse
 from loglan_core import Author, Definition, Event, Key, Setting, Type, Word
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,6 +21,7 @@ from app.models import (
 from app.v2.audit import list_changes_page, restore_change
 from app.v2.auth import AuthContext
 from app.v2.common import require_editor
+from app.v2.export_db import get_export_metadata_only, prepare_export_db
 
 router = APIRouter()
 
@@ -142,3 +144,52 @@ async def post_restore_change(
         actor_user_id=auth.user_id,
     )
     return RestoreResult.model_validate(result)
+
+
+@router.get(
+    "/export/db",
+    summary="Download a consistent SQLite snapshot (loglan_core schema)",
+    response_class=Response,
+)
+async def export_sqlite_db(
+    request: Request,
+    language: list[str] | None = Query(default=None),
+    export_format: str = Query(default="sqlite", alias="format"),
+    db: AsyncSession = Depends(get_db),  # noqa: B008
+) -> Response:
+    if export_format.lower() != "sqlite":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unsupported export format '{export_format}'. Only 'sqlite' is supported.",
+        )
+
+    latest_change_id, db_version, db_release, _, etag = await get_export_metadata_only(
+        db, language
+    )
+    if_none_match = request.headers.get("If-None-Match", "").strip()
+    if if_none_match and if_none_match == etag:
+        return Response(
+            status_code=status.HTTP_304_NOT_MODIFIED,
+            headers={
+                "ETag": etag,
+                "Cache-Control": "private, max-age=60",
+                "X-LOD-Latest-Change-Id": str(latest_change_id),
+                "X-LOD-DB-Version": str(db_version),
+                "X-LOD-DB-Release": db_release,
+            },
+        )
+
+    meta = await prepare_export_db(db, language)
+    return FileResponse(
+        path=str(meta.path),
+        media_type="application/vnd.sqlite3",
+        filename=meta.filename,
+        headers={
+            "X-LOD-Latest-Change-Id": str(meta.latest_change_id),
+            "X-LOD-DB-Version": str(meta.db_version),
+            "X-LOD-DB-Release": meta.db_release,
+            "X-LOD-Generated-At": meta.generated_at,
+            "ETag": meta.etag,
+            "Cache-Control": "private, max-age=60",
+        },
+    )

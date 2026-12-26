@@ -24,12 +24,13 @@ Async REST API v2 for the Loglan Online Dictionary (`LOD Manager`), built on top
 - `app/v2/users.py` and `app/users_engine.py` manage the isolated `lod_users` database, Telegram auto-provisioning, SHA-256 `api_tokens`, role `permissions`, and key-value `user_settings`.
 - `app/v2/audit.py` manages append-only `change_log` (`JSONB` snapshots, `op_id NOT NULL UNIQUE`, `actor_user_id`, `client_created_at`, transactional undo/restore with sequence sync).
 - `app/v2/sync.py` implements `/api/v2/sync/{status,pull,push}` with idempotency, dependency-ordered creates, `id_map` remapping, conflict detection (`conflict_fields`, `unique_constraint`), and per-op `SAVEPOINT`.
+- `app/v2/export_db.py` builds consistent SQLite `export.db` snapshots (`loglan_core` schema, `REPEATABLE READ READ ONLY`, bounded LRU disk cache, `ETag`/`304`).
 
-## Current Status (2026-12-25)
+## Current Status (2026-12-26)
 
-- **API**: `/api/v2` live on `https://api.logli.rutma.top` (incl. `/me*`, `/users*`, `/users/{id}/tokens*`, `/changes*`, `/sync/*`); legacy v1 disabled.
+- **API**: `/api/v2` (incl. `/me*`, `/users*`, `/users/{id}/tokens*`, `/changes*`, `/sync/*`, `/languages`, wildcard `/search`, `/export/db`); legacy v1 disabled.
 - **Users DB (`lod_users`)**: deployed and migrated (`alembic_version`, `users`, `user_identities`, `api_tokens`, `user_settings`).
 - **Pylint**: `10.00/10`.
-- **Mypy**: `strict = true`, 0 errors across 22 source files.
+- **Mypy**: `strict = true`, 0 errors across 23 source files.
 - **Bandit**: 0 Medium / 0 High issues.
-- **Tests**: Unified `pytest` suite (`40 passed`).
+- **Tests**: Unified `pytest` suite (`48 passed`).

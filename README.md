@@ -23,7 +23,9 @@ Async REST API for the Loglan Online Dictionary (LOD), built with **FastAPI**, *
 - `GET /api/v2/types`, `GET /api/v2/authors` — include aggregated `word_count`
 - `GET /api/v2/syllables`, `GET /api/v2/settings` (read-only)
 - `GET /api/v2/events`, `GET /api/v2/events/latest`, `GET /api/v2/events/{event_id}/words`
-- `GET /api/v2/search` — paginated search across keywords and definition bodies (rate-limited)
+- `GET /api/v2/search` — paginated search across keywords (wildcard `*`/`?`, prefix default, Unicode `LOWER()`, SQL `ROW_NUMBER()` ranking, `match_count` by definitions, `grammar` without outer `()`) and definition bodies; supports repeated `?language=ru&language=en` (rate-limited, `query` max 128 chars)
+- `GET /api/v2/languages` — sorted list of normalized definition languages (e.g. `["en", "ru"]`)
+- `GET /api/v2/export/db` — consistent SQLite snapshot (`loglan_core` schema, `REPEATABLE READ READ ONLY` on PostgreSQL, no secret/service tables); supports `?language=...` without orphaned `keys`, `ETag`/`If-None-Match` → `304`, `X-LOD-Latest-Change-Id`, `X-LOD-DB-Version`, `X-LOD-DB-Release`, `X-LOD-Generated-At`, bounded disk cache (rate-limited)
 - `GET /api/v2/stats` — aggregated counts (`word_count`, `definition_count`, `event_count`, `type_count`, `author_count`, `affix_count`, `spelling_count`) + latest `settings`
 - `GET /api/v2/sync/status` — `latest_change_id`, `min_available_change_id`, `server_time`, `db_version`, `db_release`
 
@@ -85,7 +87,8 @@ Async REST API for the Loglan Online Dictionary (LOD), built with **FastAPI**, *
 - `LOD_TOKEN_LABELS` — optional JSON map `{"token": "label"}` for static token `change_log.actor`
 - `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ADMIN_IDS`, `TELEGRAM_EDITOR_IDS`, `TELEGRAM_INIT_DATA_TTL_SECONDS` (default `3600`)
 - `LOD_CORS_ORIGINS` — comma-separated CORS origins (default `*`)
-- `LOD_RATE_LIMIT_SEARCH` (default `60`), `LOD_RATE_LIMIT_SYNC_PUSH` (default `30`), `LOD_RATE_LIMIT_WINDOW_SECONDS` (default `60`)
+- `LOD_RATE_LIMIT_SEARCH` (default `60`), `LOD_RATE_LIMIT_SYNC_PUSH` (default `30`), `LOD_RATE_LIMIT_EXPORT_DB` (default `4`), `LOD_RATE_LIMIT_WINDOW_SECONDS` (default `60`)
+- `LOD_EXPORT_CACHE_DIR` — optional directory for cached SQLite `export.db` snapshots (defaults to system temp dir)
 
 ## Database Migrations
 
