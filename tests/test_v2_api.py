@@ -150,3 +150,36 @@ async def test_v2_words_summary(client: AsyncClient) -> None:
     by_name = {w["name"]: w for w in items}
     assert by_name["kakto"]["type_name"] == "C-Prim"
     assert by_name["kakto"]["def_count"] == 2
+
+
+@pytest.mark.asyncio
+async def test_v2_languages_and_multi_language_search(client: AsyncClient) -> None:
+    res_langs = await client.get("/api/v2/languages")
+    assert res_langs.status_code == 200
+    langs = res_langs.json()
+    assert isinstance(langs, list)
+    assert "en" in langs
+    assert langs == sorted(set(langs))
+
+    # Multi-language repeated param works and returns normalized language
+    res_multi = await client.get(
+        "/api/v2/search",
+        params=[
+            ("query", "act"),
+            ("use_keywords", "true"),
+            ("use_like", "true"),
+            ("language", "EN"),
+            ("language", "ru"),
+        ],
+    )
+    assert res_multi.status_code == 200
+    data = res_multi.json()["data"]
+    assert all(item["language"] in ("en", "ru") for item in data)
+
+    # Non-matching language returns empty page
+    res_empty = await client.get(
+        "/api/v2/search",
+        params={"query": "act", "use_like": "true", "language": "zz"},
+    )
+    assert res_empty.status_code == 200
+    assert res_empty.json()["data"] == []

@@ -52,6 +52,8 @@ from app.v2.common import (
     _paginate,
     _patch_entity,
     _resolve_event,
+    normalize_language,
+    normalized_def_language_expr,
     require_admin,
     require_editor,
 )
@@ -186,10 +188,19 @@ async def get_event_words(
     )
 
 
+@router.get("/languages", response_model=list[str], summary="List definition languages")
+async def list_languages(
+    db: AsyncSession = Depends(get_db),  # noqa: B008
+) -> list[str]:
+    norm_lang = normalized_def_language_expr()
+    rows = (await db.execute(select(norm_lang).distinct().order_by(norm_lang))).all()
+    return [str(row[0]) for row in rows if row[0]]
+
+
 @router.get("/search", response_model=PaginatedResponse[SearchHit])
 async def search_definitions(
     query: str = Query(..., min_length=1),
-    language: str | None = None,
+    language: list[str] | None = Query(default=None),
     use_keywords: bool = True,
     use_like: bool = False,
     limit: int = Query(default=50, ge=1, le=300),
@@ -201,7 +212,12 @@ async def search_definitions(
     if not q_clean:
         return PaginatedResponse(total=0, count=0, limit=limit, offset=offset, data=[])
 
+    norm_langs = sorted(
+        {normalize_language(item) for item in (language or []) if item and item.strip()}
+    )
+    norm_lang_expr = normalized_def_language_expr()
     fetch_cap = offset + limit
+
     if use_keywords:
         key_stmt = (
             select(Definition, Word, Type, Key.word.label("matched_key"))
@@ -209,10 +225,11 @@ async def search_definitions(
             .outerjoin(Type, Word.type_id == Type.id)
             .join(Definition.keys)
             .where(Key.by_word(f"{q_clean}*"))
+            .order_by(Word.name, Definition.position, Definition.id)
             .limit(fetch_cap * 3)
         )
-        if language:
-            key_stmt = key_stmt.where(Key.by_language(language))
+        if norm_langs:
+            key_stmt = key_stmt.where(norm_lang_expr.in_(norm_langs))
         key_rows: Any = (await db.execute(key_stmt)).all()
         for d, w, t, matched_k in key_rows:
             if w.id in results_map:
@@ -223,7 +240,7 @@ async def search_definitions(
                 word_name=w.name,
                 type_name=t.type_ if t else None,
                 grammar=d.grammar or None,
-                language=d.language,
+                language=normalize_language(d.language),
                 snippet=f"«{matched_k}»: {d.body}",
                 match_count=1,
             )
@@ -236,10 +253,11 @@ async def search_definitions(
             .join(Word, Definition.word_id == Word.id)
             .outerjoin(Type, Word.type_id == Type.id)
             .where(Definition.search(q_clean))
+            .order_by(Word.name, Definition.position, Definition.id)
             .limit((fetch_cap - len(results_map)) * 3)
         )
-        if language:
-            body_stmt = body_stmt.where(Definition.by_language(language))
+        if norm_langs:
+            body_stmt = body_stmt.where(norm_lang_expr.in_(norm_langs))
         pat = re.compile(re.escape(q_clean), re.IGNORECASE)
         body_rows: Any = (await db.execute(body_stmt)).all()
         for d, w, t in body_rows:
@@ -251,7 +269,7 @@ async def search_definitions(
                 word_name=w.name,
                 type_name=t.type_ if t else None,
                 grammar=d.grammar or None,
-                language=d.language,
+                language=normalize_language(d.language),
                 snippet=pat.sub(lambda m: f"«{m.group(0)}»", d.body),
                 match_count=1,
             )

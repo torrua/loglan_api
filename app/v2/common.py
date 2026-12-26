@@ -17,6 +17,18 @@ require_editor = require_role("editor")
 require_admin = require_role("admin")
 
 
+def normalize_language(raw: str | None) -> str:
+    """Normalize a definition language code: trim, lowercase, default empty/NULL to 'en'."""
+    return (raw or "").strip().lower() or "en"
+
+
+def normalized_def_language_expr() -> Any:
+    """SQL expression matching COALESCE(NULLIF(LOWER(TRIM(definitions.language)), ''), 'en')."""
+    return func.coalesce(
+        func.nullif(func.lower(func.trim(Definition.language)), ""), "en"
+    )
+
+
 async def _paginate(
     db: AsyncSession,
     model: type[Any],
