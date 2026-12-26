@@ -181,6 +181,9 @@ class StatsResponse(BaseModel):
     author_count: int
     affix_count: int
     spelling_count: int
+    definitions_by_language: dict[str, int] = Field(default_factory=dict)
+    key_count: int = 0
+    keys_by_language: dict[str, int] = Field(default_factory=dict)
     settings: StatsSettingsResponse | None = None
 
 

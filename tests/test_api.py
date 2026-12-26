@@ -35,6 +35,11 @@ def test_stats_endpoint() -> None:
     scalars_result = MagicMock()
     scalars_result.first.return_value = setting_obj
     mock_db.scalars = AsyncMock(return_value=scalars_result)
+    def_lang_result = MagicMock()
+    def_lang_result.all.return_value = [("en", 120), ("ru", 80)]
+    key_lang_result = MagicMock()
+    key_lang_result.all.return_value = [("en", 90), ("ru", 70)]
+    mock_db.execute = AsyncMock(side_effect=[def_lang_result, key_lang_result])
     app.dependency_overrides[get_db] = lambda: mock_db
     try:
         resp = TestClient(app).get("/api/v2/stats")
@@ -47,6 +52,9 @@ def test_stats_endpoint() -> None:
         assert body["author_count"] == 45
         assert body["affix_count"] == 12
         assert body["spelling_count"] == 0
+        assert body["definitions_by_language"] == {"en": 120, "ru": 80}
+        assert body["key_count"] == 160
+        assert body["keys_by_language"] == {"en": 90, "ru": 70}
         assert body["settings"]["db_release"] == "4.6"
     finally:
         app.dependency_overrides.clear()

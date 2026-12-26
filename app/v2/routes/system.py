@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from loglan_core import Author, Definition, Event, Setting, Type, Word
+from loglan_core import Author, Definition, Event, Key, Setting, Type, Word
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -38,6 +40,29 @@ async def get_stats(  # pylint: disable=not-callable
             .where(Type.type_x == "Affix")
         )
     ) or 0
+    def_lang_expr = func.lower(func.coalesce(Definition.language, "en"))
+    def_lang_rows: list[Any] = list(
+        (
+            await db.execute(
+                select(def_lang_expr, func.count(Definition.id))
+                .group_by(def_lang_expr)
+                .order_by(def_lang_expr)
+            )
+        ).all()
+    )
+    definitions_by_language = {str(lang): int(cnt) for lang, cnt in def_lang_rows}
+    key_lang_expr = func.lower(func.coalesce(Key.language, "en"))
+    key_lang_rows: list[Any] = list(
+        (
+            await db.execute(
+                select(key_lang_expr, func.count(Key.id))
+                .group_by(key_lang_expr)
+                .order_by(key_lang_expr)
+            )
+        ).all()
+    )
+    keys_by_language = {str(lang): int(cnt) for lang, cnt in key_lang_rows}
+    key_count = sum(keys_by_language.values())
     latest_setting = (
         await db.scalars(select(Setting).order_by(Setting.id.desc()).limit(1))
     ).first()
@@ -54,6 +79,9 @@ async def get_stats(  # pylint: disable=not-callable
         author_count=author_count,
         affix_count=affix_count,
         spelling_count=0,
+        definitions_by_language=definitions_by_language,
+        key_count=key_count,
+        keys_by_language=keys_by_language,
         settings=settings_data,
     )
 
