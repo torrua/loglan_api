@@ -72,6 +72,19 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _safe_release_slug(db_release: str) -> str:
+    return "".join(
+        ch if ch.isalnum() or ch in ("-", "_", ".") else "_" for ch in db_release
+    )
+
+
+def _build_etag(
+    db_release: str, db_version: int, latest_change_id: int, langs_hash: str
+) -> str:
+    safe_release = _safe_release_slug(db_release)
+    return f'"export-{safe_release}-v{db_version}-{latest_change_id}-{langs_hash}"'
+
+
 def _compute_langs_hash(norm_langs: list[str]) -> str:
     if not norm_langs:
         return "all"
@@ -132,7 +145,7 @@ def _write_sqlite_snapshot(
                 quoted_cols = ", ".join(f'"{c}"' for c in cols)
                 placeholders = ", ".join("?" for _ in cols)
                 sql = (
-                    f'INSERT INTO "{table_name}" ({quoted_cols}) '
+                    f'INSERT INTO "{table_name}" ({quoted_cols}) '  # nosec B608
                     f"VALUES ({placeholders})"
                 )
                 sconn.executemany(sql, rows)
@@ -279,7 +292,7 @@ async def get_export_metadata_only(
         str(latest_setting.db_release) if latest_setting is not None else "unknown"
     )
     langs_hash = _compute_langs_hash(norm_langs)
-    etag = f'"export-{latest_change_id}-{langs_hash}"'
+    etag = _build_etag(db_release, db_version, latest_change_id, langs_hash)
     return latest_change_id, db_version, db_release, norm_langs, etag
 
 
@@ -292,10 +305,8 @@ async def prepare_export_db(
         await get_export_metadata_only(db, raw_languages)
     )
     langs_hash = _compute_langs_hash(norm_langs)
-    cache_key = f"{latest_change_id}_{langs_hash}"
-    safe_release = "".join(
-        ch if ch.isalnum() or ch in ("-", "_", ".") else "_" for ch in db_release
-    )
+    safe_release = _safe_release_slug(db_release)
+    cache_key = f"{safe_release}_v{db_version}_{latest_change_id}_{langs_hash}"
     filename = f"lod_export_{safe_release}_{latest_change_id}.db"
     cache_path = _CACHE_DIR / f"lod_export_{cache_key}.db"
 
@@ -322,12 +333,10 @@ async def prepare_export_db(
         snap_change_id, snap_ver, snap_rel, payloads = await _read_snapshot_rows(
             db, norm_langs
         )
-        snap_cache_key = f"{snap_change_id}_{langs_hash}"
+        snap_safe_rel = _safe_release_slug(snap_rel)
+        snap_cache_key = f"{snap_safe_rel}_v{snap_ver}_{snap_change_id}_{langs_hash}"
         snap_path = _CACHE_DIR / f"lod_export_{snap_cache_key}.db"
-        snap_etag = f'"export-{snap_change_id}-{langs_hash}"'
-        snap_safe_rel = "".join(
-            ch if ch.isalnum() or ch in ("-", "_", ".") else "_" for ch in snap_rel
-        )
+        snap_etag = _build_etag(snap_rel, snap_ver, snap_change_id, langs_hash)
         snap_filename = f"lod_export_{snap_safe_rel}_{snap_change_id}.db"
 
         await asyncio.to_thread(_write_sqlite_snapshot, snap_path, payloads)

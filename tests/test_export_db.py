@@ -151,7 +151,7 @@ async def test_export_db_full_headers_ids_no_secrets_and_304(
     assert res.headers["X-LOD-DB-Release"] == "4.5.9"
     assert "X-LOD-Generated-At" in res.headers
     etag = res.headers["ETag"]
-    assert etag.startswith('"export-15-')
+    assert etag == '"export-4.5.9-v4-15-all"'
 
     # Verify SQLite contents
     conn, tmp_path = _open_exported_bytes(res.content)
