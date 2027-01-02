@@ -1,0 +1,39 @@
+services:
+  loglan-api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: loglan-api:latest
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 15s
+    security_opt:
+      - no-new-privileges:true
+    env_file:
+      - .env
+    expose:
+      - "8000"
+    networks:
+      - dokploy-network
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)\""]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    deploy:
+      resources:
+        limits:
+          cpus: "1.00"
+          memory: 512M
+        reservations:
+          memory: 128M
+
+networks:
+  dokploy-network:
+    external: true
